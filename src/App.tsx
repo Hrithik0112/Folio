@@ -64,6 +64,11 @@ import type { PassageRequest } from "./annotations/useReaderAnnotations";
 const LibraryMaintenance = lazy(
   () => import("./maintenance/LibraryMaintenance"),
 );
+const Riffle = lazy(() =>
+  import("@lucasmarkes/hairline/react").then(({ Riffle }) => ({
+    default: Riffle,
+  })),
+);
 const SearchPalette = lazy(() => import("./catalog/SearchPalette"));
 const OrganizationDialog = lazy(() => import("./catalog/OrganizationDialog"));
 const AnnotationLibrary = lazy(() => import("./annotations/AnnotationLibrary"));
@@ -601,7 +606,13 @@ export default function App() {
 
   return (
     <div
-      className={focused ? "app app--reader-focus" : "app"}
+      className={
+        focused
+          ? "app app--reader-focus"
+          : !vault && !busy
+            ? "app app--welcome"
+            : "app"
+      }
       style={widths}
       onKeyDown={(event) => {
         if (event.key === "Escape") setDrawer(false);
@@ -627,7 +638,9 @@ export default function App() {
           >
             <PanelsTopLeft />
           </button>
-          <span className="app-name">Folio</span>
+          <span className="app-name">
+            <BookOpen aria-hidden="true" /> Folio
+          </span>
         </div>
         <div className="toolbar-actions">
           <label className="theme-label">
@@ -648,11 +661,12 @@ export default function App() {
           {vaultId && (
             <button
               type="button"
-              className="button"
+              className="button toolbar-search"
               aria-keyshortcuts="Meta+K"
               onClick={() => setDialog("search")}
             >
-              <Search /> Search library
+              <Search /> <span>Search library</span>{" "}
+              <kbd aria-hidden="true">⌘ K</kbd>
             </button>
           )}
           {vaultId && (
@@ -856,10 +870,22 @@ export default function App() {
           />
         ) : (
           <main className="reader" aria-label="Reader">
-            <div className="empty-state">
-              <span className="empty-icon">
-                {vault?.available ? <FileText /> : <BookOpen />}
-              </span>
+            <div
+              className={
+                vault || busy ? "empty-state" : "empty-state library-welcome"
+              }
+            >
+              {!vault && !busy ? (
+                <div className="welcome-art">
+                  <Suspense fallback={<BookOpen aria-hidden="true" />}>
+                    <Riffle intensity={0.38} label="A tray of index cards" />
+                  </Suspense>
+                </div>
+              ) : (
+                <span className="empty-icon" aria-hidden="true">
+                  {vault?.available ? <FileText /> : <BookOpen />}
+                </span>
+              )}
               {busy && !vault ? (
                 <h1>Opening Folio…</h1>
               ) : !vault ? (

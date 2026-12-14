@@ -13,6 +13,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@lucasmarkes/hairline": "0.5.1",
     "@shikijs/langs": "^4.6.1",
     "@shikijs/themes": "^4.6.1",
     "@tauri-apps/api": "^2",
