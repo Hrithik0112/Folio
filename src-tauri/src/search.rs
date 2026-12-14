@@ -193,24 +193,28 @@ pub fn search(db: &Connection, input: &str, offset: Option<u32>) -> Result<Searc
         return Err(message("The search page is outside the supported range."));
     }
     let mut arguments: Vec<Value> = Vec::new();
-    let mut sql = if query.terms.is_empty() {
-        String::from(
-            "SELECT a.id, a.title, a.author, '' FROM articles a
-             LEFT JOIN reading_state r ON r.article_id = a.id WHERE a.available = 1",
-        )
-    } else {
-        // Every user term is an FTS string literal, even if it looks like an operator.
-        let expression = query
+    // Every user term is an FTS string literal, even if it looks like an operator.
+    let expression = (!query.terms.is_empty()).then(|| {
+        query
             .terms
             .iter()
             .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
             .collect::<Vec<_>>()
-            .join(" AND ");
-        arguments.push(expression.into());
+            .join(" AND ")
+    });
+    let mut sql = if let Some(expression) = &expression {
+        arguments.push(expression.clone().into());
         String::from(
-            "SELECT a.id, a.title, a.author, snippet(articles_fts, -1, char(30), char(31), '…', 24)
-             FROM articles_fts JOIN articles a ON a.row_id = articles_fts.rowid
-             LEFT JOIN reading_state r ON r.article_id = a.id WHERE a.available = 1 AND articles_fts MATCH ?",
+            "WITH ranked AS MATERIALIZED (
+               SELECT a.row_id, bm25(articles_fts, 8.0, 4.0, 1.0) AS score
+               FROM articles_fts JOIN articles a ON a.row_id = articles_fts.rowid
+               LEFT JOIN reading_state r ON r.article_id = a.id
+               WHERE a.available = 1 AND articles_fts MATCH ?",
+        )
+    } else {
+        String::from(
+            "SELECT a.id, a.title, a.author, '' FROM articles a
+             LEFT JOIN reading_state r ON r.article_id = a.id WHERE a.available = 1",
         )
     };
     for filter in query.filters {
@@ -244,14 +248,26 @@ pub fn search(db: &Connection, input: &str, offset: Option<u32>) -> Result<Searc
             arguments.push(value.into());
         }
     }
-    if query.terms.is_empty() {
-        sql.push_str(" ORDER BY r.last_opened_at DESC, a.imported_at DESC, a.row_id DESC");
-    } else {
-        sql.push_str(" ORDER BY bm25(articles_fts, 8.0, 4.0, 1.0), a.row_id DESC");
-    }
-    sql.push_str(" LIMIT ? OFFSET ?");
     arguments.push(((PAGE_SIZE + 1) as i64).into());
     arguments.push(i64::from(offset).into());
+    if let Some(expression) = expression {
+        // Snippets inspect document content. Ask FTS5 for those fragments only
+        // after the ranked page is fixed, even for very common search terms.
+        sql.push_str(
+            " ORDER BY score, a.row_id DESC LIMIT ? OFFSET ?)
+              SELECT a.id, a.title, a.author, coalesce((
+                SELECT snippet(articles_fts, -1, char(30), char(31), '…', 24)
+                FROM articles_fts WHERE rowid = ranked.row_id AND articles_fts MATCH ?
+              ), '')
+              FROM ranked JOIN articles a ON a.row_id = ranked.row_id
+              ORDER BY ranked.score, ranked.row_id DESC",
+        );
+        arguments.push(expression.into());
+    } else {
+        sql.push_str(
+            " ORDER BY r.last_opened_at DESC, a.imported_at DESC, a.row_id DESC LIMIT ? OFFSET ?",
+        );
+    }
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(arguments), |row| {
         let raw: String = row.get(3)?;

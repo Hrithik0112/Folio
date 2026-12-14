@@ -27,6 +27,7 @@ enum Status {
 pub struct Job {
     id: String,
     status: Status,
+    rebuilding: bool,
     files_found: u64,
     unreadable_entries: u64,
 }
@@ -36,6 +37,7 @@ struct Work {
     root: PathBuf,
     db: Connection,
     lock: File,
+    rebuilding: bool,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -52,9 +54,18 @@ pub struct Jobs(Arc<Mutex<Queue>>);
 
 impl Jobs {
     pub fn start(&self, root: PathBuf, db: Connection, lock: File) -> Job {
+        self.queue(root, db, lock, false)
+    }
+
+    pub fn rebuild(&self, root: PathBuf, db: Connection, lock: File) -> Job {
+        self.queue(root, db, lock, true)
+    }
+
+    fn queue(&self, root: PathBuf, db: Connection, lock: File, rebuilding: bool) -> Job {
         let job = Job {
             id: Uuid::new_v4().to_string(),
             status: Status::Queued,
+            rebuilding,
             files_found: 0,
             unreadable_entries: 0,
         };
@@ -68,6 +79,7 @@ impl Jobs {
             root,
             db,
             lock,
+            rebuilding,
             cancelled: cancelled.clone(),
         });
         queue.cancel = Some(cancelled);
@@ -145,9 +157,24 @@ impl Jobs {
                     return Ok(false);
                 }
                 crate::importer::recover(&mut work.db, &work.root)?;
-                crate::library::reconcile(&mut work.db, &work.root, cancelled, |progress| {
-                    self.update(&work.id, Status::Running, progress.files, progress.warnings);
-                })
+                let scanned =
+                    crate::library::reconcile(&mut work.db, &work.root, cancelled, |progress| {
+                        if !work.rebuilding {
+                            self.update(
+                                &work.id,
+                                Status::Running,
+                                progress.files,
+                                progress.warnings,
+                            );
+                        }
+                    })?;
+                if scanned && work.rebuilding {
+                    crate::rebuild::search_index(&mut work.db, &work.root, cancelled, |indexed| {
+                        self.update(&work.id, Status::Running, indexed, 0);
+                    })
+                } else {
+                    Ok(scanned)
+                }
             });
         let status = match result {
             Ok(true) => Status::Completed,

@@ -317,22 +317,31 @@ pub async fn get_reader_image(
     Ok(Response::new(bytes))
 }
 
+fn valid_anchor(anchor: &Anchor) -> bool {
+    (0.0..=1.0).contains(&anchor.fraction)
+        && anchor.block.as_ref().is_none_or(|value| value.len() <= 192)
+        && anchor
+            .heading
+            .as_ref()
+            .is_none_or(|value| value.len() <= 512)
+        && anchor.quote.as_ref().is_none_or(|value| value.len() <= 256)
+        && anchor
+            .character
+            .is_none_or(|value| value <= 20 * 1024 * 1024)
+}
+
+pub fn valid_saved_anchor(raw: &str) -> bool {
+    raw.len() <= 4096
+        && serde_json::from_str::<Anchor>(raw).is_ok_and(|anchor| valid_anchor(&anchor))
+}
+
 fn save_reading(db: &Connection, id: &str, update: ReadingUpdate) -> Result<ReadingState, Error> {
     if !update.progress.is_finite()
         || !(0.0..=1.0).contains(&update.progress)
-        || update.anchor.as_ref().is_some_and(|anchor| {
-            !anchor.fraction.is_finite()
-                || !(0.0..=1.0).contains(&anchor.fraction)
-                || anchor.block.as_ref().is_some_and(|block| block.len() > 192)
-                || anchor
-                    .heading
-                    .as_ref()
-                    .is_some_and(|heading| heading.len() > 512)
-                || anchor.quote.as_ref().is_some_and(|quote| quote.len() > 256)
-                || anchor
-                    .character
-                    .is_some_and(|offset| offset > 20 * 1024 * 1024)
-        })
+        || update
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !valid_anchor(anchor))
     {
         return Err(Error::InvalidPosition);
     }
@@ -591,6 +600,136 @@ mod tests {
             for asset in article.assets {
                 assert!(!load_image(&session, asset.index).unwrap().is_empty());
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "release profiling corpus"]
+    fn profile_release_libraries() {
+        use crate::library::{library_page, LibraryFilter, Sort, View};
+        use std::time::{Duration, Instant};
+
+        fn stats(group: &str, mut values: Vec<Duration>) {
+            values.sort();
+            let p = |fraction: usize| {
+                values[(values.len() * fraction).div_ceil(100) - 1].as_secs_f64() * 1000.0
+            };
+            println!(
+                "{group}: n={} p50={:.2}ms p95={:.2}ms",
+                values.len(),
+                p(50),
+                p(95)
+            );
+        }
+
+        const SAMPLES: usize = 20;
+        for count in [1_000, 10_000] {
+            let storage = tempfile::tempdir().unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let mut repository = Repository::open(storage.path()).unwrap();
+            let vault = repository.select(folder.path(), false).unwrap();
+            let mut db = repository.library(&vault.id).unwrap();
+            let body = "Distributed storage relies on replication, durability, and predictable recovery across regions. ".repeat(30);
+            for index in 0..count {
+                let group = vault.path.join(format!("group-{:02}", index % 40));
+                fs::create_dir_all(&group).unwrap();
+                let image = if index % 10 == 0 {
+                    "![Diagram](diagram.png)"
+                } else {
+                    ""
+                };
+                if index < 40 {
+                    fs::write(
+                        group.join("diagram.png"),
+                        include_bytes!("../icons/icon.png"),
+                    )
+                    .unwrap();
+                }
+                fs::write(
+                    group.join(format!("note-{index:05}.md")),
+                    format!(
+                        "# Note {index}
+
+{body}
+
+{image}"
+                    ),
+                )
+                .unwrap();
+            }
+            let start = Instant::now();
+            reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
+            println!(
+                "documents={count}, initial reconciliation={:.2}ms",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            let start = Instant::now();
+            reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
+            println!(
+                "unchanged reconciliation={:.2}ms",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+
+            let mut restore_times = Vec::new();
+            let mut search_times = Vec::new();
+            let mut page_times = Vec::new();
+            let mut warm_times = Vec::new();
+            let mut varied_times = Vec::new();
+            let ids = {
+                let mut q = db
+                    .prepare("SELECT id FROM articles ORDER BY row_id LIMIT ?1")
+                    .unwrap();
+                let rows = q
+                    .query_map([(SAMPLES + 1) as i64], |row| row.get::<_, String>(0))
+                    .unwrap();
+                rows.collect::<Result<Vec<_>, _>>().unwrap()
+            };
+            let reader = ReaderSessions::default();
+            for article in &ids[1..] {
+                let started = Instant::now();
+                let reopened = Repository::open(storage.path()).unwrap();
+                assert!(reopened.restore().unwrap().is_some());
+                restore_times.push(started.elapsed());
+
+                let started = Instant::now();
+                assert_eq!(
+                    crate::search::search(&db, "replication", None)
+                        .unwrap()
+                        .hits
+                        .len(),
+                    25
+                );
+                search_times.push(started.elapsed());
+
+                let started = Instant::now();
+                assert_eq!(
+                    library_page(
+                        &db,
+                        View::All,
+                        Sort::Imported,
+                        None,
+                        LibraryFilter::default()
+                    )
+                    .unwrap()
+                    .articles
+                    .len(),
+                    36
+                );
+                page_times.push(started.elapsed());
+
+                let started = Instant::now();
+                open_article(&vault, &db, &reader, &ids[0]).unwrap();
+                warm_times.push(started.elapsed());
+
+                let started = Instant::now();
+                open_article(&vault, &db, &reader, article).unwrap();
+                varied_times.push(started.elapsed());
+            }
+            stats("Registry/DB reopen", restore_times);
+            stats("Ranked Rust query", search_times);
+            stats("First library page", page_times);
+            stats("Repeat native article open", warm_times);
+            stats("Distinct native article open", varied_times);
         }
     }
 }

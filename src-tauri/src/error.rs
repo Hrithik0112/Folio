@@ -30,6 +30,8 @@ pub enum Error {
     Organization(&'static str),
     #[error("{0}")]
     Search(String),
+    #[error("{0}")]
+    Maintenance(&'static str),
     #[error("Folio could not access its local data.")]
     Storage(#[from] std::io::Error),
     #[error("Folio could not open its local database.")]
@@ -48,6 +50,20 @@ pub struct CommandError {
 
 impl From<Error> for CommandError {
     fn from(error: Error) -> Self {
+        let storage_full = match &error {
+            Error::Storage(error) => error.kind() == std::io::ErrorKind::StorageFull,
+            Error::Database(error) => {
+                error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+            }
+            _ => false,
+        };
+        if storage_full {
+            return Self {
+                code: "storage_full",
+                message: "The drive is full. Free up space and try again.".to_owned(),
+                retryable: true,
+            };
+        }
         let (code, retryable) = match error {
             Error::Unavailable => ("unavailable", true),
             Error::InvalidPath => ("invalid_path", false),
@@ -63,6 +79,7 @@ impl From<Error> for CommandError {
             Error::Clipboard => ("clipboard", true),
             Error::Organization(_) => ("organization", false),
             Error::Search(_) => ("search", false),
+            Error::Maintenance(_) => ("maintenance", true),
             Error::Storage(_) => ("storage", true),
             Error::Database(_) => ("database", true),
             Error::Worker => ("worker", true),

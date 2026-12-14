@@ -63,6 +63,7 @@ const requestedImages = new Set();
 let callbacks = 0;
 let favorite = false;
 let tagIds = [];
+let restoredPolicy = null;
 const tags = [{ id: "cloud", name: "Cloud systems", count: 1 }];
 const searches = [];
 
@@ -86,6 +87,29 @@ window.__TAURI_INTERNALS__ = {
       case "plugin:event|unlisten":
       case "import_status":
         return null;
+      case "create_backup":
+        return { vaultName: "Fixture library", articles: 1, organizers: 1 };
+      case "preview_restore":
+        return {
+          token: "preview-token",
+          summary: { vaultName: "Fixture library", articles: 2, organizers: 1 },
+          matched: 1,
+          unmatched: 1,
+          withExistingMetadata: 1,
+        };
+      case "restore_backup":
+        restoredPolicy = args.policy;
+        return 1;
+      case "discard_restore":
+        return null;
+      case "rebuild_index":
+        return {
+          id: "rebuild",
+          status: "completed",
+          filesFound: 1,
+          unreadableEntries: 0,
+          rebuilding: true,
+        };
       case "list_articles":
         return {
           articles: [{ ...article, status: position.status, favorite }],
@@ -205,6 +229,43 @@ const report = (detail) =>
 async function run() {
   report("Checking library and article rendering.");
   await until(() => find(".article-row"), "Library did not load");
+  click('[aria-label="Library maintenance"]');
+  await until(
+    () => find(".maintenance-dialog[open]"),
+    "Maintenance dialog did not open",
+  );
+  const maintenanceButton = (label) =>
+    [...document.querySelectorAll(".maintenance-dialog button")].find(
+      (button) => button.textContent.trim() === label,
+    );
+  maintenanceButton("Export backup").click();
+  await until(
+    () => find(".maintenance-notice")?.textContent.includes("Backup saved"),
+    "Backup result was not shown",
+  );
+  maintenanceButton("Preview backup").click();
+  await until(() => find(".restore-preview"), "Restore preview did not open");
+  check(restoredPolicy === null, "The backup was applied before confirmation");
+  check(
+    find(".restore-preview").textContent.includes("1 unmatched"),
+    "Preview did not report unmatched articles",
+  );
+  maintenanceButton("Restore metadata").click();
+  await until(
+    () => restoredPolicy === "keepExisting",
+    "Restore did not default to keeping existing metadata",
+  );
+  await until(
+    () => !maintenanceButton("Rebuild search").disabled,
+    "Maintenance stayed busy after restore",
+  );
+  maintenanceButton("Rebuild search").click();
+  await until(
+    () =>
+      !find(".maintenance-dialog") &&
+      find(".status-bar")?.textContent.includes("Search rebuilt"),
+    "Rebuild result was not shown",
+  );
   keyboard("k", { metaKey: true });
   await until(
     () => find(".search-palette input"),
@@ -349,7 +410,7 @@ async function run() {
   window.webkit.messageHandlers.readerSmoke.postMessage({
     passed: true,
     detail:
-      "WKWebView passed: keyboard search, stale-result protection, favorite and tag actions, and the reader workflow.",
+      "WKWebView passed: backup and restore preview, search rebuild, keyboard search, organization, and reading.",
   });
 }
 

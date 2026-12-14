@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -13,6 +21,7 @@ import {
   PanelLeftClose,
   PanelsTopLeft,
   Search,
+  HardDrive,
   Star,
 } from "lucide-react";
 import {
@@ -38,8 +47,6 @@ import { LibraryList } from "./LibraryList";
 import { useImports } from "./useImports";
 import { useLibrary } from "./useLibrary";
 import Reader from "./reader/Reader";
-import SearchPalette from "./catalog/SearchPalette";
-import OrganizationDialog from "./catalog/OrganizationDialog";
 import OrganizationNav from "./catalog/OrganizationNav";
 import SeriesPanel from "./catalog/SeriesPanel";
 import { useCatalog } from "./catalog/useCatalog";
@@ -51,6 +58,12 @@ import {
   themes,
 } from "./preferences";
 import type { Pane, Theme } from "./preferences";
+
+const LibraryMaintenance = lazy(
+  () => import("./maintenance/LibraryMaintenance"),
+);
+const SearchPalette = lazy(() => import("./catalog/SearchPalette"));
+const OrganizationDialog = lazy(() => import("./catalog/OrganizationDialog"));
 
 const views = [
   {
@@ -129,6 +142,12 @@ function Divider({
 
 function scanLabel(job: Job | null) {
   if (!job) return "";
+  if (job.rebuilding) {
+    if (jobActive(job)) return `Rebuilding search · ${job.filesFound} indexed`;
+    if (job.status === "cancelled") return "Search rebuild cancelled";
+    if (job.status === "failed") return "Search could not be rebuilt";
+    return `Search rebuilt · ${job.filesFound} indexed`;
+  }
   if (jobActive(job))
     return job.filesFound
       ? `Scanning folder · ${job.filesFound} found`
@@ -183,7 +202,9 @@ export default function App() {
   const [sort, setSort] = useState<LibrarySort>("imported");
   const [scope, setScope] = useState<LibraryScope | null>(null);
   const [tagId, setTagId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"search" | "organization" | null>(null);
+  const [dialog, setDialog] = useState<
+    "search" | "organization" | "maintenance" | null
+  >(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readerFocus, setReaderFocus] = useState(false);
   const [readingRevision, setReadingRevision] = useState(0);
@@ -620,6 +641,17 @@ export default function App() {
             </button>
           )}
           {vaultId && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Library maintenance"
+              title="Library maintenance"
+              onClick={() => setDialog("maintenance")}
+            >
+              <HardDrive />
+            </button>
+          )}
+          {vaultId && (
             <ImportControls
               disabled={
                 busy || imports.choosing || imports.report?.status === "running"
@@ -839,14 +871,18 @@ export default function App() {
                 <>
                   <h1>
                     {jobActive(job)
-                      ? "Scanning your library"
+                      ? job?.rebuilding
+                        ? "Rebuilding search"
+                        : "Scanning your library"
                       : library.page?.articles.length
                         ? "Select an article"
                         : view.empty}
                   </h1>
                   <p>
                     {jobActive(job)
-                      ? "Looking for Markdown files in this folder."
+                      ? job?.rebuilding
+                        ? "Preparing the new full-text index."
+                        : "Looking for Markdown files in this folder."
                       : view.id === "all" && !library.page?.articles.length
                         ? "Import Markdown files, a folder, or a ZIP. You can also drop them onto this window."
                         : ""}
@@ -875,7 +911,7 @@ export default function App() {
           </span>
           {jobActive(job) && (
             <button type="button" onClick={() => void stopScan()}>
-              Cancel scan
+              {job.rebuilding ? "Cancel rebuild" : "Cancel scan"}
             </button>
           )}
           {!jobActive(job) && (
@@ -889,24 +925,43 @@ export default function App() {
           )}
         </footer>
       )}
-      {vaultId && dialog === "search" && (
-        <SearchPalette
-          vaultId={vaultId}
-          revision={revision}
-          close={closeDialog}
-          open={openSearchResult}
-        />
-      )}
-      {vaultId && dialog === "organization" && (
-        <OrganizationDialog
-          overview={catalog.overview}
-          article={currentArticle}
-          articleId={selectedId}
-          vaultId={vaultId}
-          close={closeDialog}
-          change={change}
-        />
-      )}
+      <Suspense fallback={null}>
+        {vaultId && dialog === "maintenance" && (
+          <LibraryMaintenance
+            vaultId={vaultId}
+            allowRebuild={
+              !jobActive(job) && imports.report?.status !== "running"
+            }
+            onRestore={readingChanged}
+            close={closeDialog}
+            onRebuild={(next) =>
+              setSelection((current) =>
+                current?.vault.id === vaultId
+                  ? { ...current, job: next }
+                  : current,
+              )
+            }
+          />
+        )}
+        {vaultId && dialog === "search" && (
+          <SearchPalette
+            vaultId={vaultId}
+            revision={revision}
+            close={closeDialog}
+            open={openSearchResult}
+          />
+        )}
+        {vaultId && dialog === "organization" && (
+          <OrganizationDialog
+            overview={catalog.overview}
+            article={currentArticle}
+            articleId={selectedId}
+            vaultId={vaultId}
+            close={closeDialog}
+            change={change}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

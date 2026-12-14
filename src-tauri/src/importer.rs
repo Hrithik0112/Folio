@@ -1169,4 +1169,44 @@ mod tests {
         let rows: usize = db.query_row("SELECT count(*) FROM articles WHERE source_key IS NOT NULL AND thumbnail IS NOT NULL", [], |row| row.get(0)).unwrap();
         assert_eq!(rows, expected);
     }
+
+    #[test]
+    fn a_readable_vault_can_be_indexed_when_its_import_destination_is_unusable() {
+        let storage = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let document = destination.path().join("note.md");
+        fs::write(&document, "# Readable").unwrap();
+        fs::write(destination.path().join("Library"), b"Existing user file").unwrap();
+        let input = source.path().join("new.md");
+        fs::write(&input, "# New").unwrap();
+        let mut repo = Repository::open(storage.path()).unwrap();
+        let vault = repo.select(destination.path(), false).unwrap();
+        let mut db = repo.library(&vault.id).unwrap();
+        reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
+        let importer = Imports::default();
+        importer
+            .start(
+                vec![input],
+                DuplicatePolicy::Skip,
+                vault.clone(),
+                repo.library(&vault.id).unwrap(),
+                repo.work_lock(&vault.id).unwrap(),
+            )
+            .unwrap();
+        let report = wait(&importer);
+        assert_eq!(report.failed, 1);
+        assert!(report.items[0].detail.contains("Choose a writable library"));
+        assert_eq!(fs::read_to_string(document).unwrap(), "# Readable");
+        assert_eq!(
+            fs::read(vault.path.join("Library")).unwrap(),
+            b"Existing user file"
+        );
+        assert_eq!(
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default())
+                .unwrap()
+                .counts[0],
+            1
+        );
+    }
 }

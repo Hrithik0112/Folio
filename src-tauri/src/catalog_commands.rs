@@ -13,7 +13,7 @@ use crate::{
     AppState,
 };
 
-async fn active<T: Send + 'static>(
+pub(crate) async fn active<T: Send + 'static>(
     app: AppHandle,
     vault_id: String,
     operation: impl FnOnce(&mut Connection, Vault, &AppHandle) -> Result<T, Error> + Send + 'static,
