@@ -135,12 +135,21 @@ export type ReaderArticle = {
   minutes: number;
   sourceUrl: string | null;
   markdown: string;
+  sourceHash: string;
   assets: { reference: string; index: number }[];
   reading: ReadingState;
 };
 
-export const getReaderArticle = (vaultId: string, articleId: string) =>
-  invoke<ReaderArticle>("get_reader_article", { vaultId, articleId });
+export const getReaderArticle = (
+  vaultId: string,
+  articleId: string,
+  knownSourceHash: string | null,
+) =>
+  invoke<ReaderArticle | null>("get_reader_article", {
+    vaultId,
+    articleId,
+    knownSourceHash,
+  });
 export const getReaderImage = (session: string, index: number) =>
   invoke<ArrayBuffer>("get_reader_image", { session, index });
 export const saveReaderPosition = (session: string, update: ReadingUpdate) =>
@@ -284,3 +293,60 @@ export const discardRestore = (token: string) =>
   invoke<void>("discard_restore", { token });
 export const rebuildIndex = (vaultId: string) =>
   invoke<Job>("rebuild_index", { vaultId });
+
+export const annotationColors = ["yellow", "green", "blue", "pink"] as const;
+export type AnnotationColor = (typeof annotationColors)[number];
+export type AnnotationAnchor = {
+  quote: string;
+  prefix: string;
+  suffix: string;
+  start: number;
+  end: number;
+  heading: string | null;
+  sourceHash: string;
+  repeated: boolean;
+};
+export type Annotation = {
+  id: string;
+  articleId: string;
+  title: string;
+  available: boolean;
+  sourceUrl: string | null;
+  anchor: AnnotationAnchor;
+  color: AnnotationColor;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type AnnotationChange =
+  | {
+      type: "create";
+      articleId: string;
+      anchor: AnnotationAnchor;
+      color: AnnotationColor;
+      note: string;
+    }
+  | { type: "update"; id: string; color: AnnotationColor; note: string }
+  | { type: "delete"; id: string };
+
+export const listAnnotations = (
+  vaultId: string,
+  articleId: string | null,
+  query = "",
+  offset = 0,
+) =>
+  invoke<{ items: Annotation[]; next: number | null }>("list_annotations", {
+    vaultId,
+    articleId,
+    query,
+    offset,
+  });
+
+export const changeAnnotation = (vaultId: string, update: AnnotationChange) =>
+  invoke<void>("change_annotation", { vaultId, update });
+
+export const exportAnnotations = (
+  vaultId: string,
+  articleId: string | null,
+  query: string,
+) => invoke<number | null>("export_annotations", { vaultId, articleId, query });

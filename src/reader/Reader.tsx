@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -13,6 +15,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Highlighter,
   ListTree,
   Maximize2,
   Minimize2,
@@ -27,7 +30,10 @@ import {
   getReaderArticle,
   openReaderLink,
 } from "../native";
-import type { ReaderArticle } from "../native";
+import type { AnnotationAnchor, ReaderArticle } from "../native";
+import AnnotationEditor from "../annotations/AnnotationEditor";
+import { useReaderAnnotations } from "../annotations/useReaderAnnotations";
+import type { PassageRequest } from "../annotations/useReaderAnnotations";
 import {
   appearance,
   columnWidth,
@@ -47,10 +53,19 @@ import { headingSlug, safeLink } from "./markdown";
 import { useReadingPosition } from "./useReadingPosition";
 import { useArticleFind } from "./useArticleFind";
 
+const AnnotationLibrary = lazy(
+  () => import("../annotations/AnnotationLibrary"),
+);
+
 type ReaderProps = {
   articleId: string;
   vaultId: string;
   focused: boolean;
+  sourceRevision: number;
+  annotationRevision: number;
+  passage: PassageRequest | null;
+  onPassageHandled: () => void;
+  onAnnotationsChanged: () => void;
   favorite?: boolean;
   libraryStatus?: ReaderArticle["reading"]["status"];
   onFavorite?: () => void;
@@ -63,23 +78,39 @@ type ReaderProps = {
 };
 
 export default function Reader(props: ReaderProps) {
-  const { articleId, vaultId, focused, onFocus, onUnavailable } = props;
+  const {
+    articleId,
+    vaultId,
+    focused,
+    onFocus,
+    onUnavailable,
+    sourceRevision,
+  } = props;
   const [article, setArticle] = useState<ReaderArticle | null>(null);
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const sourceHash = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
-    void getReaderArticle(vaultId, articleId)
+    void getReaderArticle(vaultId, articleId, sourceHash.current)
       .then((result) => {
-        if (active) setArticle(result);
+        if (active && result) {
+          sourceHash.current = result.sourceHash;
+          setFailure("");
+          setArticle(result);
+        }
       })
       .catch((error: unknown) => {
-        if (active) setFailure(errorMessage(error));
+        if (active) {
+          sourceHash.current = null;
+          setArticle(null);
+          setFailure(errorMessage(error));
+        }
       });
     return () => {
       active = false;
     };
-  }, [vaultId, articleId, attempt]);
+  }, [vaultId, articleId, attempt, sourceRevision]);
 
   if (article) return <ReadingArticle {...props} article={article} />;
   return (
@@ -131,6 +162,12 @@ function ReadingArticle({
   onFavorite,
   onOrganize,
   seriesNavigation,
+  articleId,
+  vaultId,
+  annotationRevision,
+  passage,
+  onPassageHandled,
+  onAnnotationsChanged,
 }: ReaderProps & { article: ReaderArticle }) {
   const [preferences, setPreferences] =
     useState<ReaderPreferences>(readPreferences);
@@ -139,6 +176,10 @@ function ReadingArticle({
   const [query, setQuery] = useState("");
   const [outline, setOutline] = useState<Heading[]>([]);
   const [image, setImage] = useState<OpenImage | null>(null);
+  const [newHighlight, setNewHighlight] = useState<AnnotationAnchor | null>(
+    null,
+  );
+  const [highlightsOpen, setHighlightsOpen] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -158,6 +199,23 @@ function ReadingArticle({
   );
   const { jump } = position;
   const find = useArticleFind(findOpen, query, scroll, body, wrap, jump);
+  const annotations = useReaderAnnotations({
+    vaultId,
+    articleId,
+    sourceHash: article.sourceHash,
+    revision: annotationRevision,
+    body,
+    wrap,
+    scroll,
+    jump,
+    onError,
+  });
+  const { jumpTo, capture } = annotations;
+
+  useEffect(() => {
+    if (passage?.articleId === articleId && jumpTo(passage.id))
+      onPassageHandled();
+  }, [articleId, passage, jumpTo, onPassageHandled]);
 
   useLayoutEffect(() => {
     if (body.current) setOutline(headings(body.current));
@@ -238,10 +296,21 @@ function ReadingArticle({
 
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
-      if (image || event.defaultPrevented) return;
+      if (
+        image ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
-      if (command && key === "f") {
+      if (command && event.shiftKey && key === "h") {
+        const choice = capture();
+        if (choice) {
+          event.preventDefault();
+          setNewHighlight(choice.anchor);
+        }
+      } else if (command && key === "f") {
         event.preventDefault();
         if (event.shiftKey) onFocus(!focused);
         else startFind();
@@ -268,7 +337,7 @@ function ReadingArticle({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [findOpen, focused, image, onFocus, popover, startFind]);
+  }, [capture, findOpen, focused, image, onFocus, popover, startFind]);
 
   const style = {
     "--reading-font": appearance.bodyStacks[preferences.font],
@@ -320,6 +389,15 @@ function ReadingArticle({
             </button>
           )}
 
+          <button
+            type="button"
+            className="icon-button"
+            title="Article highlights"
+            aria-label="Article highlights"
+            onClick={() => setHighlightsOpen(true)}
+          >
+            <Highlighter />
+          </button>
           <button
             type="button"
             className="icon-button"
@@ -407,6 +485,18 @@ function ReadingArticle({
         )}
       </div>
       {seriesNavigation}
+      {annotations.jumpFailure && (
+        <div className="annotation-jump-notice" role="status">
+          {annotations.jumpFailure}
+          <button
+            className="button"
+            type="button"
+            onClick={annotations.clearFailure}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {findOpen && (
         <form
           className="reader-find"
@@ -534,6 +624,20 @@ function ReadingArticle({
                 onError={onError}
               />
             </div>
+            {annotations.layout?.marks.length ? (
+              <div className="annotation-marks" aria-hidden="true">
+                {annotations.layout.marks.map(
+                  ({ x, y, width, height, color, id }, index) => (
+                    <span
+                      key={`${id}-${index}`}
+                      data-color={color}
+                      data-target={id === annotations.targetId || undefined}
+                      style={{ left: x, top: y, width, height }}
+                    />
+                  ),
+                )}
+              </div>
+            ) : null}
             {findOpen && (
               <div className="reader-find-marks" aria-hidden="true">
                 {find.marks.map(({ x, y, width, height, active }, index) => (
@@ -567,6 +671,49 @@ function ReadingArticle({
           {completed ? "Completed" : "Mark read"}
         </button>
       </div>
+      {annotations.selection && !newHighlight && !highlightsOpen && !image && (
+        <button
+          className="button annotation-selection"
+          type="button"
+          style={{
+            left: annotations.selection.x,
+            top: annotations.selection.y,
+          }}
+          aria-keyshortcuts="Meta+Shift+H"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => setNewHighlight(annotations.selection?.anchor ?? null)}
+        >
+          <Highlighter /> Add highlight
+        </button>
+      )}
+      {newHighlight && (
+        <AnnotationEditor
+          vaultId={vaultId}
+          articleId={articleId}
+          anchor={newHighlight}
+          changed={() => {
+            document.getSelection()?.removeAllRanges();
+            onAnnotationsChanged();
+          }}
+          close={() => setNewHighlight(null)}
+        />
+      )}
+      {highlightsOpen && (
+        <Suspense fallback={null}>
+          <AnnotationLibrary
+            vaultId={vaultId}
+            articleId={articleId}
+            revision={annotationRevision}
+            unresolved={annotations.layout?.unresolved}
+            changed={onAnnotationsChanged}
+            close={() => setHighlightsOpen(false)}
+            jump={(item) => {
+              setHighlightsOpen(false);
+              window.setTimeout(() => jumpTo(item.id), 0);
+            }}
+          />
+        </Suspense>
+      )}
       {image && <ImageViewer image={image} close={() => setImage(null)} />}
     </main>
   );

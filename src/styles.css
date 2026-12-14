@@ -1336,3 +1336,105 @@ svg {
   color: var(--accent);
   margin: 0;
 }
+
+.annotation-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.annotation-marks span {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--highlight-tint);
+}
+[data-color="yellow"] {
+  --highlight-tint: rgb(232 175 34 / 37%);
+}
+[data-color="green"] {
+  --highlight-tint: rgb(69 176 109 / 34%);
+}
+[data-color="blue"] {
+  --highlight-tint: rgb(64 145 228 / 32%);
+}
+[data-color="pink"] {
+  --highlight-tint: rgb(224 106 157 / 32%);
+}
+.annotation-marks [data-target] {
+  outline: 1px solid var(--accent);
+}
+.annotation-selection {
+  position: fixed;
+  z-index: 8;
+  background: var(--toolbar);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 18%);
+}
+.annotation-jump-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.annotation-library {
+  width: min(660px, calc(100vw - 32px));
+}
+.annotation-search,
+.annotation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.annotation-search input {
+  flex: 1;
+  min-width: 160px;
+}
+.annotation-actions {
+  justify-content: flex-end;
+}
+.annotation-list {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.annotation-list li + li {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.annotation-list h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.annotation-list blockquote,
+.annotation-editor blockquote {
+  border-inline-start: 3px solid var(--highlight-tint, var(--accent));
+  margin: 0;
+  padding: 6px 10px;
+  background: var(--list);
+  overflow-wrap: anywhere;
+}
+.annotation-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.annotation-status {
+  color: var(--muted);
+  margin: 5px 0;
+}
+.annotation-editor label {
+  display: grid;
+  gap: 5px;
+}
+.annotation-editor textarea {
+  width: 100%;
+  padding: 8px 10px;
+  resize: vertical;
+  color: var(--text);
+  background: var(--list);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}

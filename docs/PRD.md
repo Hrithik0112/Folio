@@ -508,6 +508,13 @@ The native macOS watcher test verifies that edits replace search results and rem
 
 [V1 release candidate and validation status](v1-release.md) · [Performance report](performance.md)
 
+### Phase 6 — Annotations
+
+- [x] Save a colored highlight and optional note from rendered text. Restore both from the vault database.
+- [x] Re-anchor a passage using the quote, surrounding text, and heading. Flag ambiguous or missing passages in the article's highlights.
+- [x] Browse and search highlights and notes across the vault, edit or delete them, and jump to the source passage.
+- [x] Export matching annotations to Markdown with the source URL when available. Include annotations in metadata backup and restore.
+
 ## 10. Testing strategy and release checklist
 
 | Area | Essential tests |

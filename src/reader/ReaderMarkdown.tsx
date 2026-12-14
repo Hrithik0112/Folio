@@ -79,7 +79,12 @@ function ReaderImage({
   }, [visible, index, session]);
 
   return (
-    <span className="reader-image" ref={wrapper} data-reader-block={block}>
+    <span
+      className="reader-image"
+      ref={wrapper}
+      data-reader-block={block}
+      data-annotation-ignore
+    >
       {url && !failed ? (
         <button
           type="button"

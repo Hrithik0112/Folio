@@ -6,10 +6,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{ImageFormat, ImageReader};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{ipc::Response, AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
@@ -105,6 +107,7 @@ pub struct ReaderArticle {
     minutes: u64,
     source_url: Option<String>,
     markdown: String,
+    source_hash: String,
     assets: Vec<Asset>,
     reading: ReadingState,
 }
@@ -172,11 +175,16 @@ fn open_article(
     db: &Connection,
     sessions: &ReaderSessions,
     article_id: &str,
-) -> Result<ReaderArticle, Error> {
+    known_source_hash: Option<&str>,
+) -> Result<Option<ReaderArticle>, Error> {
     let row = lookup(db, article_id)?;
     let path = Path::new(&row.path);
     let absolute = safe_file(&vault.path, path).ok_or(Error::ArticleUnavailable)?;
     let source = read_source(&absolute).map_err(|_| Error::ArticleUnavailable)?;
+    let source_hash = STANDARD.encode(Sha256::digest(source.as_bytes()));
+    if known_source_hash == Some(source_hash.as_str()) {
+        return Ok(None);
+    }
     let markdown = reader_markdown(&source);
     let (root, relative) = if let Some(bundle) = row.bundle.as_deref() {
         (
@@ -230,16 +238,17 @@ fn open_article(
         vault_path: vault.path.clone(),
         assets: paths,
     })?;
-    Ok(ReaderArticle {
+    Ok(Some(ReaderArticle {
         session,
         title: row.title,
         author: row.author,
         minutes: row.minutes,
         source_url: row.source_url,
         markdown: markdown.to_owned(),
+        source_hash,
         assets,
         reading: row.reading,
-    })
+    }))
 }
 
 #[tauri::command]
@@ -247,7 +256,8 @@ pub async fn get_reader_article(
     app: AppHandle,
     vault_id: String,
     article_id: String,
-) -> Result<ReaderArticle, CommandError> {
+    known_source_hash: Option<String>,
+) -> Result<Option<ReaderArticle>, CommandError> {
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let vault = active_vault(&state, &vault_id)?;
@@ -256,6 +266,7 @@ pub async fn get_reader_article(
             &library(&state, &vault.id)?,
             &state.reader,
             &article_id,
+            known_source_hash.as_deref(),
         )
     })
     .await
@@ -472,7 +483,27 @@ mod tests {
             .query_row("SELECT id FROM articles", [], |row| row.get(0))
             .unwrap();
         let sessions = ReaderSessions::default();
-        let opened = open_article(&vault, &db, &sessions, &id).unwrap();
+        let opened = open_article(&vault, &db, &sessions, &id, None)
+            .unwrap()
+            .unwrap();
+        db.execute(
+            "UPDATE reading_state SET last_opened_at = 'previous-open' WHERE article_id = ?1",
+            [&id],
+        )
+        .unwrap();
+        assert!(
+            open_article(&vault, &db, &sessions, &id, Some(&opened.source_hash))
+                .unwrap()
+                .is_none()
+        );
+        let last_opened: String = db
+            .query_row(
+                "SELECT last_opened_at FROM reading_state WHERE article_id = ?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(last_opened, "previous-open");
         assert!(opened.markdown.starts_with("## Diagram"));
         assert_eq!(opened.assets.len(), 2);
         assert_eq!(opened.reading.status, "unread");
@@ -536,7 +567,9 @@ mod tests {
         let vault = repository.restore().unwrap().unwrap();
         let db = repository.library(&vault.id).unwrap();
         let sessions = ReaderSessions::default();
-        let reopened = open_article(&vault, &db, &sessions, &id).unwrap();
+        let reopened = open_article(&vault, &db, &sessions, &id, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(reopened.reading.progress, 0.6);
         assert_eq!(
             reopened.reading.anchor.unwrap().quote.as_deref(),
@@ -617,7 +650,9 @@ mod tests {
         let id: String = db
             .query_row("SELECT id FROM articles", [], |row| row.get(0))
             .unwrap();
-        let article = open_article(&vault, &db, &ReaderSessions::default(), &id).unwrap();
+        let article = open_article(&vault, &db, &ReaderSessions::default(), &id, None)
+            .unwrap()
+            .unwrap();
         assert!(article.assets.is_empty());
     }
 
@@ -641,7 +676,9 @@ mod tests {
         assert!(!ids.is_empty());
         let sessions = ReaderSessions::default();
         for id in ids {
-            let article = open_article(&vault, &db, &sessions, &id).unwrap();
+            let article = open_article(&vault, &db, &sessions, &id, None)
+                .unwrap()
+                .unwrap();
             assert!(article.source_url.is_some());
             assert!(!article.assets.is_empty());
             let session = sessions.get(&article.session).unwrap();
@@ -766,11 +803,15 @@ mod tests {
                 page_times.push(started.elapsed());
 
                 let started = Instant::now();
-                open_article(&vault, &db, &reader, &ids[0]).unwrap();
+                open_article(&vault, &db, &reader, &ids[0], None)
+                    .unwrap()
+                    .unwrap();
                 warm_times.push(started.elapsed());
 
                 let started = Instant::now();
-                open_article(&vault, &db, &reader, article).unwrap();
+                open_article(&vault, &db, &reader, article, None)
+                    .unwrap()
+                    .unwrap();
                 varied_times.push(started.elapsed());
             }
             stats("Registry/DB reopen", restore_times);
