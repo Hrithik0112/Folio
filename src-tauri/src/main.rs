@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod catalog_commands;
 mod db;
 mod document;
@@ -8,8 +9,10 @@ mod import_commands;
 mod importer;
 mod jobs;
 mod library;
+mod maintenance_commands;
 mod organization;
 mod reader;
+mod rebuild;
 mod search;
 mod watch;
 
@@ -31,6 +34,7 @@ struct AppState {
     imports: importer::Imports,
     reader: reader::ReaderSessions,
     watcher: watch::VaultWatcher,
+    restore: maintenance_commands::RestoreSession,
 }
 
 #[derive(Serialize)]
@@ -294,6 +298,7 @@ fn main() {
                 imports: importer::Imports::default(),
                 reader: reader::ReaderSessions::default(),
                 watcher: watch::VaultWatcher::default(),
+                restore: maintenance_commands::RestoreSession::default(),
             });
             Ok(())
         })
@@ -337,7 +342,12 @@ fn main() {
             catalog_commands::article_organization,
             catalog_commands::series_details,
             catalog_commands::change_organization,
-            catalog_commands::reveal_article
+            catalog_commands::reveal_article,
+            maintenance_commands::create_backup,
+            maintenance_commands::preview_restore,
+            maintenance_commands::restore_backup,
+            maintenance_commands::discard_restore,
+            maintenance_commands::rebuild_index
         ])
         .run(tauri::generate_context!())
         .expect("could not start Folio");

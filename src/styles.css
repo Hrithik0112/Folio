@@ -1295,3 +1295,44 @@ svg {
 .series-entry strong {
   align-self: center;
 }
+
+.maintenance-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.maintenance-action h3,
+.restore-preview h3 {
+  font-size: 14px;
+  margin: 0 0 5px;
+}
+.maintenance-action p,
+.restore-preview p {
+  color: var(--muted);
+  margin: 0 0 5px;
+  line-height: 1.45;
+}
+.maintenance-action > .button {
+  flex: none;
+}
+.restore-preview {
+  background: var(--list);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 7px;
+}
+.restore-preview label {
+  display: grid;
+  gap: 5px;
+  margin-block: 12px;
+}
+.restore-preview .empty-actions {
+  justify-content: start;
+}
+.maintenance-notice {
+  color: var(--accent);
+  margin: 0;
+}

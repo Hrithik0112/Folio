@@ -5,6 +5,7 @@ export type Job = {
   id: string;
   status: "queued" | "running" | "completed" | "cancelled" | "failed";
   filesFound: number;
+  rebuilding?: boolean;
   unreadableEntries: number;
 };
 export type VaultSelection = {
@@ -255,3 +256,31 @@ export const changeOrganization = (
 ) => invoke<string | null>("change_organization", { vaultId, change });
 export const revealArticle = (vaultId: string, articleId: string) =>
   invoke<void>("reveal_article", { vaultId, articleId });
+
+export type BackupSummary = {
+  vaultName: string;
+  articles: number;
+  organizers: number;
+};
+export type BackupPreview = {
+  token: string;
+  summary: BackupSummary;
+  matched: number;
+  unmatched: number;
+  withExistingMetadata: number;
+};
+export type RestorePolicy = "keepExisting" | "restoreSaved";
+
+export const createBackup = (vaultId: string) =>
+  invoke<BackupSummary | null>("create_backup", { vaultId });
+export const previewRestore = (vaultId: string) =>
+  invoke<BackupPreview | null>("preview_restore", { vaultId });
+export const restoreBackup = (
+  vaultId: string,
+  token: string,
+  policy: RestorePolicy,
+) => invoke<number>("restore_backup", { vaultId, token, policy });
+export const discardRestore = (token: string) =>
+  invoke<void>("discard_restore", { token });
+export const rebuildIndex = (vaultId: string) =>
+  invoke<Job>("rebuild_index", { vaultId });

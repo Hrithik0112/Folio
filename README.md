@@ -6,6 +6,8 @@ Folio is an offline-first macOS reader for Markdown articles and their local ass
 - [Phase 0 decisions and reader wireframes](docs/phase-0.md)
 - [X Article Exporter format](docs/import-format.md)
 - [Import fixture corpus](tests/fixtures/README.md)
+- [V1 release and backup guide](docs/v1-release.md)
+- [Performance report](docs/performance.md)
 
 ## Run locally on macOS
 

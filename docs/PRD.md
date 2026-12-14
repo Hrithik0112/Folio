@@ -497,13 +497,16 @@ Phase 2 verification used the synthetic ZIP corpus and an extracted nine-post ba
 The native macOS watcher test verifies that edits replace search results and removals clear them. A separate reconciliation test verifies that a reported file change leaves unrelated files untouched. The WKWebView smoke test covers command palette keyboard navigation, stale responses, favorites and tags with fixture native commands.
 
 ### Phase 5 — V1 release hardening
-- [ ] Implement consistent metadata backup/restore and safe index rebuild.
-- [ ] Test missing vault, disk full, permissions, corrupt files, cancellation and restart recovery.
-- [ ] Profile 1k and 10k article libraries; resolve critical rendering and memory issues.
-- [ ] Verify offline operation, CSP, asset scoping, external link handling and accessibility.
-- [ ] Add original app icon, DMG build, release notes and setup/user documentation.
+- [x] Implement consistent metadata backup and restore with a preview, plus a cancellable, atomic search index rebuild.
+- [x] Automate missing-vault, full-database, unwritable import destination, corrupt file, cancellation, and interrupted-job recovery checks.
+- [x] Profile the native library with 1,000 and 10,000 articles and address the broad-query search regression.
+- [x] Add an original app icon, a local DMG, release notes, and a backup and setup guide.
+- [ ] Complete packaged-app relaunch, import and recovery, offline, keyboard, and VoiceOver checks. Measure packaged startup, attributed WebView memory and scrolling.
+- [ ] Sign and notarize a public installer with the release credentials.
 
 **Exit:** All P0 acceptance gates pass, actual macOS smoke tests pass, known limitations are documented and a usable release build exists.
+
+[V1 release candidate and validation status](v1-release.md) · [Performance report](performance.md)
 
 ## 10. Testing strategy and release checklist
 
@@ -523,7 +526,7 @@ Release gates:
 - [ ] Existing vault files are not changed by opening, searching or reading.
 - [ ] Imports into a writable existing-folder vault create bundles in `Library/`. A read-only vault still opens and prompts the user to choose a writable vault on import.
 - [ ] Restart preserves metadata, settings, series and reading position.
-- [ ] Index rebuild and backup restore preserve user-created metadata.
+- [x] Index rebuild and backup restore preserve user-created metadata in automated tests.
 - [ ] External file rename/edit/delete and missing vault cases are recoverable.
 - [ ] Keyboard-only core workflow and VoiceOver smoke checks complete.
 - [ ] Offline mode confirmed with network disabled.
