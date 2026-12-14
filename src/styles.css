@@ -1,0 +1,354 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color-scheme: light;
+  --toolbar: #f8f7f3;
+  --nav: #f5f4f0;
+  --list: #faf9f6;
+  --reader: #fffdf8;
+  --text: #242923;
+  --muted: #565d53;
+  --line: #dedfd5;
+  --accent: #2f6249;
+  --selected: #e0ede3;
+  --on-accent: #fff;
+  --alert-bg: #f7e9dd;
+  --alert: #723c23;
+}
+:root[data-theme="sepia"] {
+  --toolbar: #f4ecdd;
+  --nav: #efe5d4;
+  --list: #f6eee0;
+  --reader: #fdf5e7;
+  --text: #352a20;
+  --muted: #625546;
+  --line: #dfcfb8;
+  --accent: #5e5736;
+  --selected: #eae1ca;
+}
+:root[data-theme="dark"],
+:root[data-theme="oled"] {
+  color-scheme: dark;
+  --toolbar: #202520;
+  --nav: #1c211c;
+  --list: #212721;
+  --reader: #272d27;
+  --text: #e8eee6;
+  --muted: #aeb9ad;
+  --line: #3a443a;
+  --accent: #a1d6b6;
+  --selected: #334c3c;
+  --on-accent: #13291c;
+  --alert-bg: #482e25;
+  --alert: #f3c2a5;
+}
+:root[data-theme="oled"] {
+  --toolbar: #0e110f;
+  --nav: #080a08;
+  --list: #0c0e0c;
+  --reader: #000;
+  --line: #292f29;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --toolbar: #202520;
+    --nav: #1c211c;
+    --list: #212721;
+    --reader: #272d27;
+    --text: #e8eee6;
+    --muted: #aeb9ad;
+    --line: #3a443a;
+    --accent: #a1d6b6;
+    --selected: #334c3c;
+    --on-accent: #13291c;
+    --alert-bg: #482e25;
+    --alert: #f3c2a5;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--reader);
+  color: var(--text);
+  font-size: 13px;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.54;
+  cursor: default;
+}
+button:focus-visible,
+select:focus-visible,
+.divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+  flex-shrink: 0;
+}
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.toolbar {
+  height: 52px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--toolbar);
+  padding: 0 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.app-tools,
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-name {
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.icon-button {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+}
+.icon-button:hover,
+.nav-item:hover {
+  background: var(--selected);
+}
+.theme-label select {
+  padding: 6px;
+  background: var(--toolbar);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  background: var(--toolbar);
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-weight: 550;
+}
+.button:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.button.primary:not(:disabled):hover {
+  filter: brightness(0.92);
+}
+.panes {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.navigation,
+.article-list {
+  overflow: auto;
+  flex: none;
+}
+.navigation {
+  width: var(--nav-width);
+  background: var(--nav);
+  padding: 16px 12px;
+}
+.vault-heading {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-weight: 650;
+  min-height: 40px;
+  padding: 0 6px;
+  overflow-wrap: anywhere;
+}
+.library-mark {
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex-shrink: 0;
+  background: var(--selected);
+  color: var(--accent);
+}
+.nav-items {
+  margin-top: 18px;
+  display: grid;
+  gap: 3px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+}
+.nav-item.current {
+  background: var(--selected);
+  font-weight: 650;
+}
+.nav-item svg {
+  color: var(--accent);
+}
+.divider {
+  width: 1px;
+  flex: none;
+  background: var(--line);
+  position: relative;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.divider:hover,
+.divider:focus-visible {
+  background: var(--accent);
+}
+.article-list {
+  width: var(--list-width);
+  padding: 20px 16px;
+  background: var(--list);
+}
+.article-list h2 {
+  font-size: 15px;
+  margin: 0 0 12px;
+}
+.article-list p {
+  color: var(--muted);
+  margin: 0;
+}
+.reader {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: var(--reader);
+  padding: 32px;
+}
+.empty-state {
+  text-align: center;
+  width: min(100%, 430px);
+  margin-block: auto;
+  padding: 12px 0 36px;
+}
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  margin: 0 auto 24px;
+  background: var(--selected);
+  color: var(--accent);
+}
+.empty-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.empty-state h1 {
+  font:
+    400 clamp(30px, 4vw, 46px)/1.08 Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  margin: 0 0 12px;
+}
+.empty-state p {
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 15px;
+  margin: 0 0 24px;
+}
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.status-bar,
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 16px;
+}
+.status-bar {
+  border-top: 1px solid var(--line);
+  background: var(--toolbar);
+  color: var(--muted);
+}
+.error-banner {
+  background: var(--alert-bg);
+  color: var(--alert);
+}
+.status-bar button,
+.error-banner button {
+  border: 0;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 4px;
+}
+.navigation--drawer {
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto 0 0;
+  border-right: 1px solid var(--line);
+}
+.scrim {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.22);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

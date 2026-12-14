@@ -1,3 +1,8 @@
 .DS_Store
 /tests/fixtures/generated/
 /tests/fixtures/local/
+
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
