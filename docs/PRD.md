@@ -457,11 +457,11 @@ Estimates are rough focused implementation effort for one developer, not deadlin
 **Exit:** Fixture corpus and scope are documented; test cases exist before implementation.
 
 ### Phase 1 — Foundation
-- [ ] Scaffold Tauri 2, React, TypeScript, Vite; enable lint, format and tests.
-- [ ] Create native window/menu and resizable three-pane shell; define themes.
-- [ ] Implement Rust command/error types, authorized vault selection and persistence.
-- [ ] Create SQLite schema migrations and repository layer; verify FTS5 availability.
-- [ ] Add background job manager with progress and cancellation.
+- [x] Scaffold Tauri 2, React, TypeScript, Vite; enable lint, format and tests.
+- [x] Create native window/menu and resizable three-pane shell; define themes.
+- [x] Implement Rust command/error types, authorized vault selection and persistence.
+- [x] Create SQLite schema migrations and repository layer; verify FTS5 availability.
+- [x] Add background job manager with progress and cancellation.
 
 **Exit:** App launches, opens a vault, remembers it across restart and displays a responsive empty state.
 
