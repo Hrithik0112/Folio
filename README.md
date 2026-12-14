@@ -16,9 +16,11 @@ npm ci
 npm run tauri dev
 ```
 
-Use the native picker to open a Markdown folder or create an empty one. Folio saves the active library in Application Support and indexes Markdown in the background. In the library toolbar, use **Import** to choose Markdown files, folders, or ZIPs and select a duplicate policy. Dropping files onto Folio uses the default **Skip it** policy. Imports are stored in the active vault’s `Library/` folder. Use **Rescan folder** after editing the vault externally.
+Use the native picker to open a Markdown folder or create an empty one. Folio saves the active library in Application Support and indexes Markdown in the background. In the library toolbar, use **Import** to choose Markdown files, folders, or ZIPs and select a duplicate policy. Dropping files onto Folio uses the default **Skip it** policy. Imports are stored in the active vault’s `Library/` folder. Folio watches the open vault for changes. Use **Rescan folder** to reconcile it manually.
 
 Select an article to read it. Use **Aa** for typography, **⌘ F** to find text, and **⌘ ⇧ F** for focus mode. Click an inline image to zoom or pan. Folio saves your reading position, and **Mark read** records completion.
+
+Use **⌘ K** to search the library. For example, `autoscaling tag:aws status:reading` combines full-text search with tag and reading-status filters. Use **Organize library** to manage topics, tags, collections and series, or **Organize article** in the reader to assign them. **⌘ D** toggles the selected article’s favorite status.
 
 ```sh
 npm run lint
@@ -28,7 +30,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-The WKWebView smoke test uses a long, image-heavy article and a fixture for the native commands. Build the frontend before running it.
+The WKWebView smoke test exercises search, organization controls, and a long, image-heavy article with fixture native commands. Build the frontend before running it.
 
 ```sh
 npm run build

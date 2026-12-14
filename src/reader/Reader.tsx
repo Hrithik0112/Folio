@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   Check,
@@ -17,6 +17,8 @@ import {
   Maximize2,
   Minimize2,
   Search,
+  Star,
+  Tags,
   X,
 } from "lucide-react";
 import {
@@ -49,6 +51,11 @@ type ReaderProps = {
   articleId: string;
   vaultId: string;
   focused: boolean;
+  favorite?: boolean;
+  libraryStatus?: ReaderArticle["reading"]["status"];
+  onFavorite?: () => void;
+  onOrganize?: () => void;
+  seriesNavigation?: ReactNode;
   onFocus: (focused: boolean) => void;
   onStatus: () => void;
   onError: (error: unknown) => void;
@@ -119,6 +126,11 @@ function ReadingArticle({
   onFocus,
   onStatus,
   onError,
+  favorite,
+  libraryStatus,
+  onFavorite,
+  onOrganize,
+  seriesNavigation,
 }: ReaderProps & { article: ReaderArticle }) {
   const [preferences, setPreferences] =
     useState<ReaderPreferences>(readPreferences);
@@ -140,6 +152,7 @@ function ReadingArticle({
     scroll,
     body,
     layout,
+    libraryStatus,
     onStatus,
     onError,
   );
@@ -283,6 +296,30 @@ function ReadingArticle({
     >
       <div className="reader-toolbar" ref={popoverRef}>
         <div className="reader-toolbar-tools">
+          {onFavorite && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Favorite article"
+              title="Favorite article"
+              aria-pressed={favorite ?? false}
+              onClick={onFavorite}
+            >
+              <Star fill={favorite ? "currentColor" : "none"} />
+            </button>
+          )}
+          {onOrganize && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Organize article"
+              title="Organize article"
+              onClick={onOrganize}
+            >
+              <Tags />
+            </button>
+          )}
+
           <button
             type="button"
             className="icon-button"
@@ -369,6 +406,7 @@ function ReadingArticle({
           </nav>
         )}
       </div>
+      {seriesNavigation}
       {findOpen && (
         <form
           className="reader-find"

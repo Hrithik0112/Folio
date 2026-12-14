@@ -9,7 +9,7 @@ use crate::{
     db::Vault,
     error::{CommandError, Error},
     importer::{DuplicatePolicy, Report},
-    library::{self, Cursor, Page, Sort, View},
+    library::{self, Cursor, LibraryFilter, Page, Sort, View},
     AppState,
 };
 
@@ -31,11 +31,12 @@ pub async fn list_articles(
     view: View,
     sort: Sort,
     cursor: Option<Cursor>,
+    filter: Option<LibraryFilter>,
 ) -> Result<Page, CommandError> {
     let result = tauri::async_runtime::spawn_blocking(move || {
         let (_, mut db, _) = active(&app.state::<AppState>(), Some(&vault_id))?;
         let transaction = db.transaction().map_err(Error::from)?;
-        library::library_page(&transaction, view, sort, cursor)
+        library::library_page(&transaction, view, sort, cursor, filter.unwrap_or_default())
     })
     .await
     .map_err(|_| Error::Worker)??;

@@ -80,13 +80,22 @@ impl Repository {
     pub fn library(&self, id: &str) -> Result<Connection, Error> {
         let folder = self.root.join("vaults").join(id);
         fs::create_dir_all(&folder)?;
-        Self::migrate(
+        let connection = Self::migrate(
             &folder.join("library.sqlite"),
             &[
                 include_str!("../migrations/library.sql"),
                 include_str!("../migrations/library_v2.sql"),
+                include_str!("../migrations/library_v3.sql"),
             ],
-        )
+        )?;
+        use rusqlite::functions::FunctionFlags;
+        connection.create_scalar_function(
+            "folio_fold",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |value| Ok(crate::organization::fold(value.get_raw(0).as_str()?)),
+        )?;
+        Ok(connection)
     }
 
     pub fn work_lock(&self, id: &str) -> Result<File, Error> {
@@ -192,7 +201,7 @@ mod tests {
         let version: u32 = upgraded
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
     }
 
     #[test]

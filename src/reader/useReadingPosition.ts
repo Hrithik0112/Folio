@@ -15,6 +15,7 @@ export function useReadingPosition(
   scroll: RefObject<HTMLDivElement | null>,
   body: RefObject<HTMLDivElement | null>,
   layout: string,
+  libraryStatus: ReaderArticle["reading"]["status"] | undefined,
   onStatus: () => void,
   onError: (failure: unknown) => void,
 ) {
@@ -32,6 +33,17 @@ export function useReadingPosition(
   const started = useRef(article.reading.status === "reading");
   const gestureUntil = useRef(0);
   const writer = useRef(Promise.resolve());
+
+  useEffect(() => {
+    if (!libraryStatus || latest.current.status === libraryStatus) return;
+    latest.current.status = libraryStatus;
+    if (libraryStatus === "unread") {
+      started.current = false;
+      pending.current = false;
+      window.clearTimeout(timer.current);
+    }
+    setStatus(libraryStatus);
+  }, [libraryStatus]);
 
   const measure = useCallback(() => {
     if (!scroll.current || !body.current) return;

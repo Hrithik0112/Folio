@@ -26,6 +26,10 @@ pub enum Error {
     OpenLink,
     #[error("Folio could not copy this code.")]
     Clipboard,
+    #[error("{0}")]
+    Organization(&'static str),
+    #[error("{0}")]
+    Search(String),
     #[error("Folio could not access its local data.")]
     Storage(#[from] std::io::Error),
     #[error("Folio could not open its local database.")]
@@ -57,6 +61,8 @@ impl From<Error> for CommandError {
             Error::InvalidPosition => ("invalid_position", false),
             Error::OpenLink => ("open_link", true),
             Error::Clipboard => ("clipboard", true),
+            Error::Organization(_) => ("organization", false),
+            Error::Search(_) => ("search", false),
             Error::Storage(_) => ("storage", true),
             Error::Database(_) => ("database", true),
             Error::Worker => ("worker", true),

@@ -161,7 +161,7 @@ fn scan_file(
         progress.warnings += 1;
         return Ok(());
     };
-    if let Err(error) = index_file(db, root, relative, bundle, None) {
+    if let Err(error) = index_document(db, root, relative, bundle, None, true) {
         match error {
             Error::Storage(ref cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(()),
             Error::Storage(_) => {
@@ -225,6 +225,17 @@ pub fn index_file(
     bundle: Option<&Path>,
     replacing: Option<Previous>,
 ) -> Result<(), Error> {
+    index_document(db, root, relative, bundle, replacing, false)
+}
+
+fn index_document(
+    db: &mut Connection,
+    root: &Path,
+    relative: &Path,
+    bundle: Option<&Path>,
+    replacing: Option<Previous>,
+    detect_move: bool,
+) -> Result<(), Error> {
     let path = relative.to_str().ok_or(Error::InvalidPath)?;
     let absolute = safe_file(root, relative).ok_or_else(|| {
         io::Error::new(
@@ -270,11 +281,11 @@ pub fn index_file(
     let cover_signature = cover_signature(asset_root, &candidates);
     let (cover_path, thumbnail) = indexed_cover(asset_root, bundle, &candidates);
     let managed_bundle = bundle.and_then(Path::to_str);
-    let matching = match (existing, replacing.as_ref(), bundle) {
+    let matching = match (existing, replacing.as_ref(), detect_move) {
         (Some(cached), _, _) => Some(cached.row_id),
         (None, Some(previous), _) => Some(previous.row_id),
-        (None, None, Some(_)) => None,
-        (None, None, None) => moved_article(
+        (None, None, false) => None,
+        (None, None, true) => moved_article(
             db,
             root,
             &identity,
@@ -309,6 +320,19 @@ pub fn index_file(
         transaction.execute(
             "INSERT OR IGNORE INTO retired_bundles (path) VALUES (?1)",
             [previous],
+        )?;
+    }
+    transaction.execute(
+        "DELETE FROM article_assets WHERE article_row = ?1",
+        [row_id],
+    )?;
+    let prefix = managed_bundle
+        .map(|path| format!("{path}/"))
+        .unwrap_or_default();
+    for candidate in candidates.lines() {
+        transaction.execute(
+            "INSERT OR IGNORE INTO article_assets(path, article_row) VALUES (?1, ?2)",
+            params![format!("{prefix}{candidate}"), row_id],
         )?;
     }
     if let Some(bundle) = managed_bundle {
@@ -367,7 +391,7 @@ fn moved_article(
 ) -> Result<Option<i64>, Error> {
     let mut statement = db.prepare(
         "SELECT row_id, relative_path, (file_identity = ?1) IS TRUE FROM articles
-         WHERE managed_bundle IS NULL AND (file_identity = ?1 OR content_hash = ?2 OR source_key = ?3)
+         WHERE file_identity = ?1 OR content_hash = ?2 OR source_key = ?3
          ORDER BY (file_identity = ?1) IS TRUE DESC",
     )?;
     let rows = statement.query_map(params![identity, hash, source_key], |row| {
@@ -413,6 +437,29 @@ pub enum Sort {
     Modified,
     Title,
     LastOpened,
+    SeriesPosition,
+    CollectionOrder,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeKind {
+    Topic,
+    Collection,
+    Series,
+}
+
+#[derive(Deserialize)]
+pub struct Scope {
+    kind: ScopeKind,
+    id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFilter {
+    pub scope: Option<Scope>,
+    pub tag_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -433,6 +480,9 @@ pub struct Article {
     favorite: bool,
     thumbnail: Option<String>,
     source_url: Option<String>,
+    series_part: Option<i32>,
+    supplemental: bool,
+    duplicate_part: bool,
 }
 
 #[derive(Serialize)]
@@ -447,13 +497,45 @@ pub fn library_page(
     view: View,
     sort: Sort,
     cursor: Option<Cursor>,
+    grouping: LibraryFilter,
 ) -> Result<Page, Error> {
     const PAGE_SIZE: usize = 36;
+    let kind = grouping.scope.as_ref().map(|scope| scope.kind);
+    let scope_id = grouping.scope.as_ref().map(|scope| &scope.id);
+    let collection = matches!(kind, Some(ScopeKind::Collection));
+    let series = matches!(kind, Some(ScopeKind::Series));
+    let scope = match kind {
+        Some(ScopeKind::Topic) => "EXISTS (WITH RECURSIVE tree(id) AS (
+            SELECT id FROM topics WHERE id = ?1 UNION ALL SELECT t.id FROM topics t JOIN tree p ON t.parent_id = p.id
+          ) SELECT 1 FROM article_topics m JOIN tree ON tree.id = m.topic_id WHERE m.article_id = a.id)",
+        Some(ScopeKind::Collection) => "c.article_id IS NOT NULL",
+        Some(ScopeKind::Series) => "s.article_id IS NOT NULL",
+        None => "?1 IS NULL",
+    };
+    let joins = if collection {
+        "LEFT JOIN collection_members c ON a.id = c.article_id AND c.collection_id = ?1"
+    } else if series {
+        "LEFT JOIN series_members s ON a.id = s.article_id AND s.series_id = ?1"
+    } else {
+        ""
+    };
+    let part = if series { "s.part" } else { "NULL" };
+    let supplemental = if series { "s.supplemental" } else { "0" };
+    let duplicate = if series {
+        "(SELECT count(*) FROM series_members d JOIN articles da ON da.id = d.article_id
+          WHERE d.series_id = s.series_id AND d.part = s.part AND da.available = 1) > 1"
+    } else {
+        "0"
+    };
     let (key, direction, comparison) = match sort {
-        Sort::Title => ("lower(a.title)", "ASC", ">"),
+        Sort::Title | Sort::CollectionOrder if !collection => ("folio_fold(a.title)", "ASC", ">"),
+        Sort::Title => ("folio_fold(a.title)", "ASC", ">"),
         Sort::Imported => ("printf('%020d', a.imported_at)", "DESC", "<"),
         Sort::Modified => ("printf('%020d', a.modified_at)", "DESC", "<"),
         Sort::LastOpened => ("coalesce(r.last_opened_at, '')", "DESC", "<"),
+        Sort::CollectionOrder => ("printf('%020d', c.position)", "ASC", ">"),
+        Sort::SeriesPosition if series => ("printf('%020d', s.part + 2147483648)", "ASC", ">"),
+        Sort::SeriesPosition => ("printf('%020d', coalesce((SELECT min(m.part) + 2147483648 FROM series_members m WHERE m.article_id = a.id), 4294967296))", "ASC", ">"),
     };
     let filter = match view {
         View::All => "1",
@@ -462,36 +544,33 @@ pub fn library_page(
         View::Completed => "status = 'completed'",
         View::Favorites => "favorite = 1",
     };
+    let scope_filter = format!("a.available = 1 AND ({scope}) AND
+        (?2 IS NULL OR EXISTS (SELECT 1 FROM article_tags t WHERE t.tag_id = ?2 AND t.article_id = a.id))");
     let counts = db.query_row(
-        "SELECT count(*), coalesce(sum(coalesce(r.status, 'unread') = 'unread'), 0),
+        &format!("SELECT count(*), coalesce(sum(coalesce(r.status, 'unread') = 'unread'), 0),
          coalesce(sum(r.status = 'reading'), 0), coalesce(sum(r.status = 'completed'), 0),
          coalesce(sum(r.favorite = 1), 0)
-         FROM articles a LEFT JOIN reading_state r ON r.article_id = a.id WHERE a.available = 1",
-        [],
-        |row| {
-            Ok([
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ])
-        },
+         FROM articles a LEFT JOIN reading_state r ON r.article_id = a.id {joins} WHERE {scope_filter}"),
+        params![scope_id, grouping.tag_id],
+        |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?]),
     )?;
     let sql = format!(
         "WITH entries AS (
            SELECT a.row_id, a.id, a.title, a.author, max(1, (a.word_count+219)/220) AS minutes,
              coalesce(r.status, 'unread') AS status, coalesce(r.favorite, 0) AS favorite,
-             a.thumbnail, a.source_url, {key} AS sort_key
-           FROM articles a LEFT JOIN reading_state r ON r.article_id = a.id WHERE a.available = 1
+             a.thumbnail, a.source_url, {key} AS sort_key, {part} AS series_part,
+             {supplemental} AS supplemental, {duplicate} AS duplicate_part
+           FROM articles a LEFT JOIN reading_state r ON r.article_id = a.id {joins} WHERE {scope_filter}
          )
          SELECT * FROM entries WHERE ({filter}) AND
-          (?1 IS NULL OR (sort_key, row_id) {comparison} (?1, ?2))
-         ORDER BY sort_key {direction}, row_id {direction} LIMIT ?3"
+          (?3 IS NULL OR (sort_key, row_id) {comparison} (?3, ?4))
+         ORDER BY sort_key {direction}, row_id {direction} LIMIT ?5"
     );
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map(
         params![
+            scope_id,
+            grouping.tag_id,
             cursor.as_ref().map(|cursor| &cursor.key),
             cursor.as_ref().map(|cursor| cursor.row),
             PAGE_SIZE + 1
@@ -507,6 +586,9 @@ pub fn library_page(
                     favorite: row.get(6)?,
                     thumbnail: row.get(7)?,
                     source_url: row.get(8)?,
+                    series_part: row.get(10)?,
+                    supplemental: row.get(11)?,
+                    duplicate_part: row.get(12)?,
                 },
                 Cursor {
                     row: row.get(0)?,
@@ -532,6 +614,170 @@ pub fn library_page(
         next,
         counts,
     })
+}
+
+/// Reconcile only the paths and directory subtrees reported by the watcher.
+pub fn reconcile_paths(
+    db: &mut Connection,
+    root: &Path,
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> Result<(), Error> {
+    fs::read_dir(root)?;
+    let retired: HashSet<String> = {
+        let mut query = db.prepare("SELECT path FROM retired_bundles")?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut paths: Vec<_> = paths.into_iter().filter(|path| !hidden(path)).collect();
+    paths.sort_by_key(|path| path.components().count());
+    let mut scopes: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        if !scopes.iter().any(|parent| path.starts_with(parent)) {
+            scopes.push(path);
+        }
+    }
+    let mut documents = std::collections::BTreeMap::new();
+    let mut previous = HashSet::new();
+    for relative in scopes {
+        let Some(prefix) = relative.to_str() else {
+            continue;
+        };
+        let descendants = format!("{prefix}/");
+        let tracked = {
+            let mut query = db.prepare(
+                "SELECT relative_path FROM articles WHERE available = 1 AND
+                 (relative_path = ?1 OR (relative_path >= ?2 AND relative_path < ?3))
+                 UNION SELECT a.relative_path FROM article_assets x JOIN articles a ON a.row_id = x.article_row
+                 WHERE a.available = 1 AND (x.path = ?1 OR (x.path >= ?2 AND x.path < ?3))",
+            )?;
+            // '/' is followed by '0' in the byte ordering used by SQLite BINARY.
+            let high = format!("{prefix}0");
+            let rows = query.query_map(params![prefix, descendants, high], |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for path in tracked {
+            let path = PathBuf::from(path);
+            previous.insert(path.clone());
+            add_document(root, &path, &retired, &mut documents);
+        }
+        let absolute = root.join(&relative);
+        if !absolute.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            add_document(root, &relative, &retired, &mut documents);
+            continue;
+        }
+        if recognized_bundle(root, &relative).is_some() {
+            add_document(root, &relative, &retired, &mut documents);
+            continue;
+        }
+        let Ok(canonical) = absolute.canonicalize() else {
+            continue;
+        };
+        if !canonical.starts_with(root) || canonical != absolute {
+            continue;
+        }
+        let mut walk = WalkDir::new(&absolute)
+            .follow_links(false)
+            .max_open(32)
+            .into_iter();
+        while let Some(entry) = walk.next() {
+            let Ok(entry) = entry else { continue };
+            let Ok(path) = entry.path().strip_prefix(root) else {
+                continue;
+            };
+            if hidden(path) || retired.contains(&*path.to_string_lossy()) {
+                if entry.file_type().is_dir() {
+                    walk.skip_current_dir();
+                }
+                continue;
+            }
+            if entry.file_type().is_dir() && recognized_bundle(root, path).is_some() {
+                add_document(root, path, &retired, &mut documents);
+                walk.skip_current_dir();
+            } else if entry.file_type().is_file() {
+                add_document(root, path, &retired, &mut documents);
+            }
+        }
+    }
+
+    // Index new names before retiring the old paths, so file identity can preserve article IDs.
+    let mut seen = HashSet::new();
+    let mut progress = ScanProgress {
+        files: 0,
+        warnings: 0,
+    };
+    for (path, bundle) in documents {
+        scan_file(db, root, &path, bundle.as_deref(), &mut seen, &mut progress)?;
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for path in previous {
+        if seen.contains(&*path.to_string_lossy()) {
+            continue;
+        }
+        let absolute = root.join(&path);
+        let gone = match absolute.symlink_metadata() {
+            Ok(metadata) => !metadata.is_file(),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        if gone {
+            if let Some(path) = path.to_str() {
+                tx.execute(
+                    "DELETE FROM articles_fts WHERE rowid IN (SELECT row_id FROM articles WHERE relative_path = ?1 AND available = 1)",
+                    [path],
+                )?;
+                tx.execute(
+                    "UPDATE articles SET available = 0 WHERE relative_path = ?1",
+                    [path],
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn hidden(path: &Path) -> bool {
+    path.components().any(|part| match part {
+        std::path::Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => true,
+    })
+}
+
+fn recognized_bundle(root: &Path, path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut components = path.components();
+    if components.next()?.as_os_str() != "Library" {
+        return None;
+    }
+    let segment = components.next()?.as_os_str();
+    Uuid::parse_str(segment.to_str()?).ok()?;
+    let bundle = Path::new("Library").join(segment);
+    let absolute = root.join(&bundle);
+    if !absolute.symlink_metadata().ok()?.is_dir() || absolute.canonicalize().ok()? != absolute {
+        return None;
+    }
+    let article = bundle_primary(&absolute).ok()??;
+    Some((bundle, article))
+}
+
+fn add_document(
+    root: &Path,
+    path: &Path,
+    retired: &HashSet<String>,
+    documents: &mut std::collections::BTreeMap<PathBuf, Option<PathBuf>>,
+) {
+    if let Some((bundle, article)) = recognized_bundle(root, path) {
+        if !retired.contains(&*bundle.to_string_lossy()) {
+            documents.insert(bundle.join(article), Some(bundle));
+        }
+    } else if is_markdown(path)
+        && safe_file(root, path).is_some()
+        && !path
+            .ancestors()
+            .any(|path| retired.contains(&*path.to_string_lossy()))
+    {
+        documents.insert(path.to_owned(), None);
+    }
 }
 
 #[cfg(test)]
@@ -562,7 +808,14 @@ mod tests {
         fs::rename(initial, &renamed).unwrap();
         fs::write(&renamed, "# Edited\n\nStorage").unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        let reading = library_page(&db, View::Reading, Sort::Title, None).unwrap();
+        let reading = library_page(
+            &db,
+            View::Reading,
+            Sort::Title,
+            None,
+            LibraryFilter::default(),
+        )
+        .unwrap();
         assert_eq!(reading.counts, [1, 0, 1, 0, 1]);
         assert_eq!(reading.articles[0].id, id);
         assert_eq!(reading.articles[0].title, "Edited");
@@ -594,8 +847,16 @@ mod tests {
             fs::write(vault.path.join(format!("{index}.md")), "# Same title").unwrap();
         }
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        let first = library_page(&db, View::All, Sort::Title, None).unwrap();
-        let second = library_page(&db, View::All, Sort::Title, first.next).unwrap();
+        let first =
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default()).unwrap();
+        let second = library_page(
+            &db,
+            View::All,
+            Sort::Title,
+            first.next,
+            LibraryFilter::default(),
+        )
+        .unwrap();
         assert_eq!(first.articles.len(), 36);
         assert_eq!(second.articles.len(), 4);
         assert!(second.next.is_none());
@@ -618,24 +879,30 @@ mod tests {
         let cover = vault.path.join("cover.png");
         fs::write(vault.path.join("note.md"), "# Note\n\n![Cover](cover.png)").unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        assert!(library_page(&db, View::All, Sort::Title, None)
-            .unwrap()
-            .articles[0]
-            .thumbnail
-            .is_none());
+        assert!(
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default())
+                .unwrap()
+                .articles[0]
+                .thumbnail
+                .is_none()
+        );
         fs::write(&cover, include_bytes!("../icons/icon.png")).unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        assert!(library_page(&db, View::All, Sort::Title, None)
-            .unwrap()
-            .articles[0]
-            .thumbnail
-            .is_some());
+        assert!(
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default())
+                .unwrap()
+                .articles[0]
+                .thumbnail
+                .is_some()
+        );
         fs::remove_file(cover).unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        assert!(library_page(&db, View::All, Sort::Title, None)
-            .unwrap()
-            .articles[0]
-            .thumbnail
-            .is_none());
+        assert!(
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default())
+                .unwrap()
+                .articles[0]
+                .thumbnail
+                .is_none()
+        );
     }
 }
