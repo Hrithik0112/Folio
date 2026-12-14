@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod annotations;
 mod backup;
 mod catalog_commands;
 mod db;
@@ -323,6 +324,9 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            annotations::list_annotations,
+            annotations::change_annotation,
+            annotations::export_annotations,
             restore_vault,
             choose_vault,
             get_job,

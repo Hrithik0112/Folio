@@ -26,12 +26,15 @@ export function headings(body: HTMLElement): Heading[] {
   );
 }
 
-function textParts(root: Node): TextPart[] {
+export function textParts(
+  root: Node,
+  ignore = "[data-reader-ignore]",
+): TextPart[] {
   const walker = document.createTreeWalker(
     root,
     NodeFilter.SHOW_TEXT,
     (node) => {
-      const ignored = node.parentElement?.closest("[data-reader-ignore]");
+      const ignored = node.parentElement?.closest(ignore);
       return ignored || !node.textContent?.length
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT;
@@ -58,7 +61,11 @@ function point(parts: TextPart[], index: number, end = false) {
   };
 }
 
-function rangeAt(parts: TextPart[], start: number, end: number): Range | null {
+export function rangeAt(
+  parts: TextPart[],
+  start: number,
+  end: number,
+): Range | null {
   const from = point(parts, start);
   const to = point(parts, end, true);
   if (!from || !to) return null;

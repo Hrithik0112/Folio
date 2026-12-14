@@ -32,6 +32,8 @@ pub enum Error {
     Search(String),
     #[error("{0}")]
     Maintenance(&'static str),
+    #[error("{0}")]
+    Annotation(&'static str),
     #[error("Folio could not access its local data.")]
     Storage(#[from] std::io::Error),
     #[error("Folio could not open its local database.")]
@@ -79,6 +81,7 @@ impl From<Error> for CommandError {
             Error::Clipboard => ("clipboard", true),
             Error::Organization(_) => ("organization", false),
             Error::Search(_) => ("search", false),
+            Error::Annotation(_) => ("annotation", false),
             Error::Maintenance(_) => ("maintenance", true),
             Error::Storage(_) => ("storage", true),
             Error::Database(_) => ("database", true),

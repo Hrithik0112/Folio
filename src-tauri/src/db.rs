@@ -86,6 +86,7 @@ impl Repository {
                 include_str!("../migrations/library.sql"),
                 include_str!("../migrations/library_v2.sql"),
                 include_str!("../migrations/library_v3.sql"),
+                include_str!("../migrations/library_v4.sql"),
             ],
         )?;
         use rusqlite::functions::FunctionFlags;
@@ -201,7 +202,7 @@ mod tests {
         let version: u32 = upgraded
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
     }
 
     #[test]

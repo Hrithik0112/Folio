@@ -22,6 +22,7 @@ import {
   PanelsTopLeft,
   Search,
   HardDrive,
+  Highlighter,
   Star,
 } from "lucide-react";
 import {
@@ -58,12 +59,14 @@ import {
   themes,
 } from "./preferences";
 import type { Pane, Theme } from "./preferences";
+import type { PassageRequest } from "./annotations/useReaderAnnotations";
 
 const LibraryMaintenance = lazy(
   () => import("./maintenance/LibraryMaintenance"),
 );
 const SearchPalette = lazy(() => import("./catalog/SearchPalette"));
 const OrganizationDialog = lazy(() => import("./catalog/OrganizationDialog"));
+const AnnotationLibrary = lazy(() => import("./annotations/AnnotationLibrary"));
 
 const views = [
   {
@@ -203,11 +206,15 @@ export default function App() {
   const [scope, setScope] = useState<LibraryScope | null>(null);
   const [tagId, setTagId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<
-    "search" | "organization" | "maintenance" | null
+    "search" | "organization" | "maintenance" | "annotations" | null
   >(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readerFocus, setReaderFocus] = useState(false);
   const [readingRevision, setReadingRevision] = useState(0);
+  const [sourceRevision, setSourceRevision] = useState(0);
+  const [annotationRevision, setAnnotationRevision] = useState(0);
+  const [annotationQuery, setAnnotationQuery] = useState("");
+  const [passage, setPassage] = useState<PassageRequest | null>(null);
   const restoredVault = useRef<string | null>(null);
   const onError = useCallback(
     (failure: unknown) => setError(errorMessage(failure)),
@@ -246,13 +253,19 @@ export default function App() {
     () => setReadingRevision((value) => value + 1),
     [],
   );
+  const annotationsChanged = useCallback(
+    () => setAnnotationRevision((value) => value + 1),
+    [],
+  );
+  const clearPassage = useCallback(() => setPassage(null), []);
   const selectArticle = useCallback(
     (id: string | null) => {
+      clearPassage();
       setSelectedId(id);
       if (vaultId) savePreference(`last-article.${vaultId}`, id);
       if (!id) setReaderFocus(false);
     },
-    [vaultId],
+    [clearPassage, vaultId],
   );
   const closeArticle = useCallback(() => selectArticle(null), [selectArticle]);
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -403,8 +416,10 @@ export default function App() {
       available: boolean;
     }>("library:changed", ({ payload }) => {
       if (payload.vaultId !== vaultId) return;
-      if (payload.available) readingChanged();
-      else {
+      if (payload.available) {
+        readingChanged();
+        setSourceRevision((value) => value + 1);
+      } else {
         setSelection((current) =>
           current?.vault.id === payload.vaultId
             ? {
@@ -644,6 +659,20 @@ export default function App() {
             <button
               type="button"
               className="icon-button"
+              aria-label="Highlights and notes"
+              title="Highlights and notes"
+              onClick={() => {
+                setAnnotationQuery("");
+                setDialog("annotations");
+              }}
+            >
+              <Highlighter />
+            </button>
+          )}
+          {vaultId && (
+            <button
+              type="button"
+              className="icon-button"
               aria-label="Library maintenance"
               title="Library maintenance"
               onClick={() => setDialog("maintenance")}
@@ -801,6 +830,11 @@ export default function App() {
             vaultId={vaultId}
             articleId={selectedId}
             focused={focused}
+            sourceRevision={sourceRevision}
+            annotationRevision={annotationRevision}
+            passage={passage}
+            onPassageHandled={clearPassage}
+            onAnnotationsChanged={annotationsChanged}
             favorite={currentArticle?.favorite}
             libraryStatus={currentArticle?.status}
             onFavorite={favorite}
@@ -932,7 +966,10 @@ export default function App() {
             allowRebuild={
               !jobActive(job) && imports.report?.status !== "running"
             }
-            onRestore={readingChanged}
+            onRestore={() => {
+              readingChanged();
+              annotationsChanged();
+            }}
             close={closeDialog}
             onRebuild={(next) =>
               setSelection((current) =>
@@ -949,6 +986,24 @@ export default function App() {
             revision={revision}
             close={closeDialog}
             open={openSearchResult}
+            searchHighlights={(query) => {
+              setAnnotationQuery(query);
+              setDialog("annotations");
+            }}
+          />
+        )}
+        {vaultId && dialog === "annotations" && (
+          <AnnotationLibrary
+            key={vaultId}
+            vaultId={vaultId}
+            initialQuery={annotationQuery}
+            revision={annotationRevision}
+            close={closeDialog}
+            changed={annotationsChanged}
+            jump={(item) => {
+              openSearchResult(item.articleId);
+              setPassage({ articleId: item.articleId, id: item.id });
+            }}
           />
         )}
         {vaultId && dialog === "organization" && (

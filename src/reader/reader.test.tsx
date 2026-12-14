@@ -37,6 +37,7 @@ describe("reader", () => {
         "",
         "[Top](#guide)",
       ].join("\n"),
+      sourceHash: "fixture",
       assets: [],
       reading: { status: "unread", progress: 0, anchor: null },
     };

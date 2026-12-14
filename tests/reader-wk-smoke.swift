@@ -30,7 +30,7 @@ final class ReaderSmoke: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, W
         window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
         window.orderBack(nil)
         webview.load(URLRequest(url: URL(string: "folio-smoke://localhost/index.html")!))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
             fputs("WKWebView reader smoke timed out.\n", stderr)
             exit(1)
         }

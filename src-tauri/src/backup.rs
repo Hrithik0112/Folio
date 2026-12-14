@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{db::Vault, error::Error, organization::fold};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -67,6 +67,8 @@ struct Article {
     tags: Vec<String>,
     collections: Vec<Collection>,
     series: Vec<Part>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    annotations: Vec<crate::annotations::Saved>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -195,6 +197,7 @@ fn metadata(db: &Connection) -> Result<Metadata, Error> {
             OR EXISTS (SELECT 1 FROM article_tags WHERE article_id = a.id)
             OR EXISTS (SELECT 1 FROM collection_members WHERE article_id = a.id)
             OR EXISTS (SELECT 1 FROM series_members WHERE article_id = a.id)
+            OR EXISTS (SELECT 1 FROM annotations WHERE article_id = a.id)
          ORDER BY a.id",
     )?;
     let mut rows = query.query([])?;
@@ -212,8 +215,10 @@ fn metadata(db: &Connection) -> Result<Metadata, Error> {
         } else {
             None
         };
+        let id: String = row.get(0)?;
         articles.push(Article {
-            id: row.get(0)?,
+            annotations: crate::annotations::for_backup(db, &id)?,
+            id,
             path: row.get(1)?,
             source_key: row.get(2)?,
             content_hash: row.get(3)?,
@@ -279,7 +284,7 @@ pub fn read(path: &Path) -> Result<Backup, Error> {
 fn validate(backup: &Backup) -> Result<(), Error> {
     let invalid = || problem("The backup contains invalid or inconsistent vault metadata.");
     let data = &backup.metadata;
-    if backup.version != VERSION || backup.manifest.includes_source_files {
+    if !matches!(backup.version, 1 | VERSION) || backup.manifest.includes_source_files {
         return Err(problem("This Folio backup version is unsupported."));
     }
     if Uuid::parse_str(&backup.manifest.vault_id).is_err()
@@ -330,6 +335,7 @@ fn validate(backup: &Backup) -> Result<(), Error> {
     order_topics(&data.topics)?;
     let mut article_ids = HashSet::new();
     let mut paths = HashSet::new();
+    let mut annotation_ids = HashSet::new();
     for article in &data.articles {
         let path = Path::new(&article.path);
         if Uuid::parse_str(&article.id).is_err()
@@ -379,6 +385,15 @@ fn validate(backup: &Backup) -> Result<(), Error> {
             {
                 return Err(invalid());
             }
+        }
+        if article.annotations.len() > crate::annotations::PER_ARTICLE
+            || (backup.version == 1 && !article.annotations.is_empty())
+            || article
+                .annotations
+                .iter()
+                .any(|item| !item.valid() || !annotation_ids.insert(item.id()))
+        {
+            return Err(invalid());
         }
     }
     Ok(())
@@ -568,6 +583,9 @@ pub fn restore(
                  ON CONFLICT(series_id, article_id) DO UPDATE SET part = excluded.part, supplemental = excluded.supplemental WHERE ?5",
                 params![series[&part.id], id, part.number, part.supplemental, replace],
             )?;
+        }
+        for annotation in &article.annotations {
+            annotation.restore(&tx, id)?;
         }
     }
     to_add.sort_unstable();

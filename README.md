@@ -24,6 +24,10 @@ Select an article to read it. Use **Aa** for typography, **⌘ F** to find text,
 
 Use **⌘ K** to search the library. For example, `autoscaling tag:aws status:reading` combines full-text search with tag and reading-status filters. Use **Organize library** to manage topics, tags, collections and series, or **Organize article** in the reader to assign them. **⌘ D** toggles the selected article’s favorite status.
 
+Select text and choose **Add highlight**, or press **⌘ ⇧ H** with the text selected. Choose a color and optionally add a note. Open **Article highlights** in the reader or **Highlights and notes** in the library toolbar to search, edit, jump to a passage, or export the matching highlights as Markdown. If the file changes and Folio cannot locate a passage confidently, the highlight and note remain in the list.
+
+Folio stores annotations in the local vault database without changing the Markdown. Metadata backup version 2 includes annotations and Folio can still restore version 1 backups. Restoring adds missing highlights and keeps existing highlights with the same ID.
+
 ```sh
 npm run lint
 npm run format:check
@@ -32,7 +36,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-The WKWebView smoke test exercises search, organization controls, and a long, image-heavy article with fixture native commands. Build the frontend before running it.
+The WKWebView smoke test exercises search, organization, annotations, and a long, image-heavy article with fixture native commands. Build the frontend before running it.
 
 ```sh
 npm run build

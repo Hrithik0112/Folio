@@ -10,11 +10,13 @@ export default function SearchPalette({
   revision,
   close,
   open,
+  searchHighlights,
 }: {
   vaultId: string;
   revision: string;
   close: () => void;
   open: (id: string) => void;
+  searchHighlights: (query: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<SearchPage>({ hits: [], next: null });
@@ -144,6 +146,13 @@ export default function SearchPalette({
           onKeyDown={navigate}
         />
       </label>
+      <button
+        type="button"
+        className="button palette-more"
+        onClick={() => searchHighlights(query)}
+      >
+        Search highlights and notes
+      </button>
       <details className="palette-help">
         <summary>Search filters</summary>
         <p>
