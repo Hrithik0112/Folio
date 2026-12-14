@@ -7,6 +7,7 @@ mod import_commands;
 mod importer;
 mod jobs;
 mod library;
+mod reader;
 
 use std::sync::Mutex;
 
@@ -24,6 +25,7 @@ struct AppState {
     repository: Mutex<Repository>,
     jobs: Jobs,
     imports: importer::Imports,
+    reader: reader::ReaderSessions,
 }
 
 #[derive(Serialize)]
@@ -157,6 +159,14 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "reader-find",
+                "Find in Article…",
+                true,
+                Some("CmdOrCtrl+F"),
+            )?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -168,18 +178,42 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &file, &edit, &window])
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "reader-focus",
+                "Focus Mode",
+                true,
+                Some("CmdOrCtrl+Shift+F"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "reader-outline",
+                "Toggle Outline",
+                true,
+                Some("CmdOrCtrl+3"),
+            )?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let repository = Repository::open(&app.path().app_data_dir()?)?;
             app.manage(AppState {
                 repository: Mutex::new(repository),
                 jobs: Jobs::default(),
                 imports: importer::Imports::default(),
+                reader: reader::ReaderSessions::default(),
             });
             Ok(())
         })
@@ -189,6 +223,11 @@ fn main() {
                 let _ = app.emit_to("main", "menu:open-library", ());
             } else if event.id() == "import-files" {
                 let _ = app.emit_to("main", "menu:import-files", ());
+            } else if matches!(
+                event.id().as_ref(),
+                "reader-find" | "reader-focus" | "reader-outline"
+            ) {
+                let _ = app.emit_to("main", "menu:reader-action", event.id().as_ref());
             }
         })
         .on_window_event(|window, event| {
@@ -205,7 +244,12 @@ fn main() {
             import_commands::choose_import,
             import_commands::import_status,
             import_commands::cancel_import,
-            import_commands::retry_import
+            import_commands::retry_import,
+            reader::get_reader_article,
+            reader::get_reader_image,
+            reader::save_reader_position,
+            reader::open_reader_link,
+            reader::copy_reader_code
         ])
         .run(tauri::generate_context!())
         .expect("could not start Folio");

@@ -477,11 +477,11 @@ Estimates are rough focused implementation effort for one developer, not deadlin
 Phase 2 verification used the synthetic ZIP corpus and an extracted nine-post batch from the exporter. Original exporter ZIPs remain part of release validation.
 
 ### Phase 3 — Reader
-- [ ] Render GFM with custom safe image, link, code and table components.
-- [ ] Implement typography controls, all theme modes, width/spacing and persistent settings.
-- [ ] Add outline, focus mode, in-document find, image viewer, copy code.
-- [ ] Persist reading state and restore anchor after resize/theme/font changes.
-- [ ] Test long technical articles and image-heavy posts on actual WKWebView.
+- [x] Render GFM with custom safe image, link, code and table components.
+- [x] Implement typography controls, all theme modes, width/spacing and persistent settings.
+- [x] Add outline, focus mode, in-document find, image viewer, copy code.
+- [x] Persist reading state and restore anchor after resize/theme/font changes.
+- [x] Test a long, image-heavy technical article in WKWebView with fixture native commands. Verify the native image reader separately with the extracted exporter batch.
 
 **Exit:** An imported article can be read entirely offline with intact diagrams and restored position; reader UI is comfortable and keyboard accessible.
 

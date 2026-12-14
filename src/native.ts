@@ -86,3 +86,43 @@ export const cancelImport = (id: string) =>
   invoke<void>("cancel_import", { id });
 export const retryImport = (id: string) =>
   invoke<ImportReport>("retry_import", { id });
+
+export type ReadingAnchor = {
+  block: string | null;
+  heading: string | null;
+  quote: string | null;
+  character: number | null;
+  fraction: number;
+};
+export type ReadingPosition = {
+  progress: number;
+  anchor: ReadingAnchor | null;
+};
+export type ReadingState = ReadingPosition & { status: Article["status"] };
+type ReadingUpdate = ReadingPosition & {
+  started: boolean;
+  completed?: boolean;
+};
+export type ReaderArticle = {
+  session: string;
+  title: string;
+  author: string | null;
+  minutes: number;
+  sourceUrl: string | null;
+  markdown: string;
+  assets: { reference: string; index: number }[];
+  reading: ReadingState;
+};
+
+export const getReaderArticle = (vaultId: string, articleId: string) =>
+  invoke<ReaderArticle>("get_reader_article", { vaultId, articleId });
+export const getReaderImage = (session: string, index: number) =>
+  invoke<ArrayBuffer>("get_reader_image", { session, index });
+export const saveReaderPosition = (session: string, update: ReadingUpdate) =>
+  invoke<ReadingState>("save_reader_position", { session, update });
+export const openReaderLink = (url: string) =>
+  desktop ? invoke<void>("open_reader_link", { url }) : Promise.resolve();
+export const copyReaderCode = (text: string) =>
+  desktop
+    ? invoke<void>("copy_reader_code", { text })
+    : navigator.clipboard.writeText(text);
