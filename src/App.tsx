@@ -23,7 +23,11 @@ import {
   jobActive,
   restoreVault,
 } from "./native";
-import type { Job, VaultSelection } from "./native";
+import type { Article, Job, LibrarySort, VaultSelection } from "./native";
+import { ImportControls, ImportPanel } from "./ImportPanel";
+import { LibraryList } from "./LibraryList";
+import { useImports } from "./useImports";
+import { useLibrary } from "./useLibrary";
 import {
   limits,
   loadPreference,
@@ -34,11 +38,26 @@ import {
 import type { Pane, Theme } from "./preferences";
 
 const views = [
-  { name: "All articles", icon: LibraryBig, empty: "No articles yet" },
-  { name: "Inbox", icon: Inbox, empty: "Your inbox is empty" },
-  { name: "Reading", icon: BookOpen, empty: "Nothing in progress" },
-  { name: "Completed", icon: CheckCircle2, empty: "No completed articles" },
-  { name: "Favorites", icon: Star, empty: "No favorites yet" },
+  {
+    id: "all",
+    name: "All articles",
+    icon: LibraryBig,
+    empty: "No articles yet",
+  },
+  { id: "inbox", name: "Inbox", icon: Inbox, empty: "Your inbox is empty" },
+  {
+    id: "reading",
+    name: "Reading",
+    icon: BookOpen,
+    empty: "Nothing in progress",
+  },
+  {
+    id: "completed",
+    name: "Completed",
+    icon: CheckCircle2,
+    empty: "No completed articles",
+  },
+  { id: "favorites", name: "Favorites", icon: Star, empty: "No favorites yet" },
 ] as const;
 
 function Divider({
@@ -146,7 +165,24 @@ export default function App() {
   const vault = selection?.vault;
   const job = selection?.job ?? null;
   const activeJobId = jobActive(job) ? job?.id : undefined;
-  const discoveredFiles = job?.status === "completed" && job.filesFound > 0;
+  const [sort, setSort] = useState<LibrarySort>("imported");
+  const [selectedArticle, setSelected] = useState<Article | null>(null);
+  const onError = useCallback(
+    (failure: unknown) => setError(errorMessage(failure)),
+    [],
+  );
+  const vaultId = vault?.available ? vault.id : undefined;
+  const imports = useImports(vaultId, onError);
+  const completedImport =
+    imports.report && imports.report.status !== "running"
+      ? imports.report.id
+      : "";
+  const revision = `${activeJobId || job?.status || ""}:${completedImport}`;
+  const library = useLibrary(vaultId, view.id, sort, revision, onError);
+  const selected =
+    library.page?.articles.find(
+      (article) => article.id === selectedArticle?.id,
+    ) ?? selectedArticle;
   const showNav = compact ? drawer : nav;
 
   useEffect(() => {
@@ -182,6 +218,7 @@ export default function App() {
         if (result) {
           setSelection(result);
           setView(views[0]);
+          setSelected(null);
           setDrawer(false);
         }
       } catch (failure) {
@@ -301,10 +338,25 @@ export default function App() {
               ))}
             </select>
           </label>
+          {vaultId && (
+            <ImportControls
+              disabled={
+                busy || imports.choosing || imports.report?.status === "running"
+              }
+              policy={imports.policy}
+              onPolicy={imports.setPolicy}
+              onStart={(folder) => void imports.start(folder)}
+            />
+          )}
           <button
             type="button"
             className="button"
-            disabled={!desktop || busy}
+            disabled={
+              !desktop ||
+              busy ||
+              imports.choosing ||
+              imports.report?.status === "running"
+            }
             onClick={() => void run(() => chooseVault("open"))}
           >
             <FolderOpen /> Open folder
@@ -340,7 +392,7 @@ export default function App() {
                 <span>{vault?.name ?? "Library"}</span>
               </div>
               <div className="nav-items">
-                {views.map((item) => {
+                {views.map((item, index) => {
                   const { name, icon: Icon } = item;
                   return (
                     <button
@@ -352,10 +404,16 @@ export default function App() {
                       aria-current={view.name === name ? "page" : undefined}
                       onClick={() => {
                         setView(item);
+                        setSelected(null);
                         setDrawer(false);
                       }}
                     >
                       <Icon /> {name}
+                      {library.page && (
+                        <span className="view-count">
+                          {library.page.counts[index]}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -374,16 +432,18 @@ export default function App() {
         )}
         {list && (
           <>
-            <section className="article-list" aria-label="Articles">
-              <h2>{view.name}</h2>
-              <p>
-                {vault?.available
-                  ? discoveredFiles && view === views[0]
-                    ? "No indexed articles yet"
-                    : view.empty
-                  : "Open a library to get started."}
-              </p>
-            </section>
+            <LibraryList
+              name={view.name}
+              empty={view.empty}
+              page={library.page}
+              selected={selected?.id}
+              sort={sort}
+              available={Boolean(vaultId)}
+              loadingNext={library.loadingNext}
+              onSort={setSort}
+              onSelect={setSelected}
+              onNext={() => void library.nextPage()}
+            />
             <Divider
               pane="list"
               width={listWidth}
@@ -392,68 +452,96 @@ export default function App() {
           </>
         )}
         <main className="reader" aria-label="Reader">
-          <div className="empty-state">
-            <span className="empty-icon">
-              {vault?.available ? <FileText /> : <BookOpen />}
-            </span>
-            {busy && !vault ? (
-              <h1>Opening Folio…</h1>
-            ) : !vault ? (
-              <>
-                <h1>Your reading library</h1>
-                <p>Choose a folder for your Markdown articles.</p>
-                <div className="empty-actions">
+          {selected ? (
+            <article className="article-preview">
+              {selected.thumbnail && <img src={selected.thumbnail} alt="" />}
+              <h1>{selected.title}</h1>
+              <p>
+                {[
+                  selected.author,
+                  `${selected.minutes} min read`,
+                  selected.status,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </article>
+          ) : (
+            <div className="empty-state">
+              <span className="empty-icon">
+                {vault?.available ? <FileText /> : <BookOpen />}
+              </span>
+              {busy && !vault ? (
+                <h1>Opening Folio…</h1>
+              ) : !vault ? (
+                <>
+                  <h1>Your reading library</h1>
+                  <p>Choose a folder for your Markdown articles.</p>
+                  <div className="empty-actions">
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={!desktop || busy}
+                      onClick={() => void run(() => chooseVault("create"))}
+                    >
+                      <FolderPlus /> Create a library
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={!desktop || busy}
+                      onClick={() => void run(() => chooseVault("open"))}
+                    >
+                      Open existing folder
+                    </button>
+                  </div>
+                </>
+              ) : !vault.available ? (
+                <>
+                  <h1>Reconnect your library</h1>
+                  <p>
+                    Folio can’t find or read {vault.name}. Choose its current
+                    folder to pick up where you left off.
+                  </p>
                   <button
                     type="button"
                     className="button primary"
-                    disabled={!desktop || busy}
-                    onClick={() => void run(() => chooseVault("create"))}
+                    disabled={busy}
+                    onClick={() => void run(() => chooseVault("relink"))}
                   >
-                    <FolderPlus /> Create a library
+                    <FolderOpen /> Reconnect folder
                   </button>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={!desktop || busy}
-                    onClick={() => void run(() => chooseVault("open"))}
-                  >
-                    Open existing folder
-                  </button>
-                </div>
-              </>
-            ) : !vault.available ? (
-              <>
-                <h1>Reconnect your library</h1>
-                <p>
-                  Folio can’t find or read {vault.name}. Choose its current
-                  folder to pick up where you left off.
-                </p>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={busy}
-                  onClick={() => void run(() => chooseVault("relink"))}
-                >
-                  <FolderOpen /> Reconnect folder
-                </button>
-              </>
-            ) : (
-              <>
-                <h1>
-                  {jobActive(job)
-                    ? "Scanning your library"
-                    : "Library connected"}
-                </h1>
-                <p>
-                  {jobActive(job)
-                    ? "Looking for Markdown files in this folder."
-                    : "Articles will appear here when they’re added to the library."}
-                </p>
-              </>
-            )}
-          </div>
+                </>
+              ) : (
+                <>
+                  <h1>
+                    {jobActive(job)
+                      ? "Scanning your library"
+                      : library.page?.articles.length
+                        ? "Select an article"
+                        : view.empty}
+                  </h1>
+                  <p>
+                    {jobActive(job)
+                      ? "Looking for Markdown files in this folder."
+                      : view.id === "all" && !library.page?.articles.length
+                        ? "Import Markdown files, a folder, or a ZIP. You can also drop them onto this window."
+                        : ""}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
         </main>
       </div>
+      {imports.report && (
+        <ImportPanel
+          report={imports.report}
+          choosing={imports.choosing}
+          onDismissOrCancel={() => void imports.dismissOrCancel()}
+          onRetry={() => void imports.retry()}
+        />
+      )}
       {job && (
         <footer className="status-bar">
           <span role="status">{scanLabel(job)}</span>
@@ -462,13 +550,13 @@ export default function App() {
               Cancel scan
             </button>
           )}
-          {(job.status === "cancelled" || job.status === "failed") && (
+          {!jobActive(job) && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || imports.report?.status === "running"}
               onClick={() => void run(restoreVault)}
             >
-              Scan again
+              Rescan folder
             </button>
           )}
         </footer>

@@ -32,3 +32,11 @@ The exporter accepts HTTPS X and Twitter URLs with `/<user>/status/<id>` and `/<
 Local image references commonly start with `./images/`. References may also use nested directories, spaces, or URL-encoded names. Resolve them inside the authorized root. On failed image downloads, the exporter leaves a remote URL in Markdown and writes `missing-images.txt`. The offline reader shows a placeholder for unavailable images.
 
 Valid YAML frontmatter may add metadata, following the PRD. The current exporter emits the heading and labeled fields described above.
+
+## Import behavior
+
+Folio accepts single-volume ZIPs with stored or deflated entries and a conventional central directory. The importer checks archive and streamed file limits before publishing any document from a ZIP. Relative paths are retained for copied documents and their local references. Unavailable references are reported with the import result.
+
+Duplicate matches use the source post ID or SHA-256 of the original Markdown bytes. **Update imported copy** keeps the existing article ID and reading state, and leaves the previous bundle on disk as a recovery copy. Folio excludes that previous bundle from the library. **Keep both** creates a new article ID.
+
+The importer passed the generated Phase 0 ZIP corpus and a folder import of the nine extracted exporter posts with local thumbnails. Validation with original ZIP files from the installed extension is deferred.

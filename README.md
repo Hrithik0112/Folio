@@ -16,7 +16,7 @@ npm ci
 npm run tauri dev
 ```
 
-Use the native picker to open a Markdown folder or create an empty one. Folio saves the active library in Application Support and scans for Markdown in the background. Importing and indexing article contents are Phase 2 work.
+Use the native picker to open a Markdown folder or create an empty one. Folio saves the active library in Application Support and indexes Markdown in the background. In the library toolbar, use **Import** to choose Markdown files, folders, or ZIPs and select a duplicate policy. Dropping files onto Folio uses the default **Skip it** policy. Imports are stored in the active vault’s `Library/` folder. Use **Rescan folder** after editing the vault externally.
 
 ```sh
 npm run lint

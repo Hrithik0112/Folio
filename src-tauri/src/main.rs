@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod document;
 mod error;
+mod import_commands;
+mod importer;
 mod jobs;
+mod library;
 
 use std::sync::Mutex;
 
@@ -12,13 +16,14 @@ use jobs::{Job, Jobs};
 use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Emitter, Manager, State,
+    AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
 struct AppState {
     repository: Mutex<Repository>,
     jobs: Jobs,
+    imports: importer::Imports,
 }
 
 #[derive(Serialize)]
@@ -41,13 +46,20 @@ fn selection(
 ) -> Result<Option<VaultSelection>, Error> {
     let state = app.state::<AppState>();
     let mut repository = state.repository.lock().map_err(|_| Error::Worker)?;
-    let vault = operation(&mut repository)?;
-    Ok(vault.map(|vault| {
-        let job = vault
-            .available
-            .then(|| state.jobs.start(vault.path.clone()));
-        VaultSelection { vault, job }
-    }))
+    if state.imports.running() {
+        return Err(Error::ImportBusy);
+    }
+    let Some(vault) = operation(&mut repository)? else {
+        return Ok(None);
+    };
+    let job = if vault.available {
+        let db = repository.library(&vault.id)?;
+        let lock = repository.work_lock(&vault.id)?;
+        Some(state.jobs.start(vault.path.clone(), db, lock))
+    } else {
+        None
+    };
+    Ok(Some(VaultSelection { vault, job }))
 }
 
 #[tauri::command]
@@ -127,6 +139,13 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 true,
                 Some("CmdOrCtrl+O"),
             )?,
+            &MenuItem::with_id(
+                app,
+                "import-files",
+                "Import Files…",
+                true,
+                Some("CmdOrCtrl+I"),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -160,6 +179,7 @@ fn main() {
             app.manage(AppState {
                 repository: Mutex::new(repository),
                 jobs: Jobs::default(),
+                imports: importer::Imports::default(),
             });
             Ok(())
         })
@@ -167,13 +187,25 @@ fn main() {
         .on_menu_event(|app, event| {
             if event.id() == "open-library" {
                 let _ = app.emit_to("main", "menu:open-library", ());
+            } else if event.id() == "import-files" {
+                let _ = app.emit_to("main", "menu:import-files", ());
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                import_commands::handle_drop(window.app_handle().clone(), paths.clone());
             }
         })
         .invoke_handler(tauri::generate_handler![
             restore_vault,
             choose_vault,
             get_job,
-            cancel_job
+            cancel_job,
+            import_commands::list_articles,
+            import_commands::choose_import,
+            import_commands::import_status,
+            import_commands::cancel_import,
+            import_commands::retry_import
         ])
         .run(tauri::generate_context!())
         .expect("could not start Folio");

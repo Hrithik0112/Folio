@@ -8,8 +8,14 @@ pub enum Error {
     InvalidPath,
     #[error("This folder is already registered as another library.")]
     FolderInUse,
-    #[error("There is no library to reconnect.")]
+    #[error("Open a library first.")]
     NoActiveVault,
+    #[error("Wait for the current import, or cancel it before opening another library.")]
+    ImportBusy,
+    #[error("There is no import to retry.")]
+    NoImport,
+    #[error("Choose at most 64 files or folders at a time.")]
+    TooManyInputs,
     #[error("Folio could not access its local data.")]
     Storage(#[from] std::io::Error),
     #[error("Folio could not open its local database.")]
@@ -33,6 +39,9 @@ impl From<Error> for CommandError {
             Error::InvalidPath => ("invalid_path", false),
             Error::FolderInUse => ("folder_in_use", false),
             Error::NoActiveVault => ("no_active_vault", false),
+            Error::ImportBusy => ("import_busy", true),
+            Error::NoImport => ("no_import", false),
+            Error::TooManyInputs => ("too_many_inputs", false),
             Error::Storage(_) => ("storage", true),
             Error::Database(_) => ("database", true),
             Error::Worker => ("worker", true),

@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -48,24 +48,30 @@ impl Repository {
             root: root.to_owned(),
             registry: Self::migrate(
                 &root.join("registry.sqlite"),
-                include_str!("../migrations/registry.sql"),
+                &[include_str!("../migrations/registry.sql")],
             )?,
         })
     }
 
-    fn migrate(path: &Path, migration: &str) -> Result<Connection, Error> {
+    fn migrate(path: &Path, migrations: &[&str]) -> Result<Connection, Error> {
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
-        let transaction = connection.transaction()?;
-        let version: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        match version {
-            0 => {
-                transaction.execute_batch(migration)?;
-                transaction.pragma_update(None, "user_version", 1)?;
-            }
-            1 => {}
-            _ => return Err(Error::Database(rusqlite::Error::InvalidQuery)),
+        let version: usize = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version == migrations.len() {
+            return Ok(connection);
+        }
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: usize = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let pending = migrations
+            .get(version..)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        for migration in pending {
+            transaction.execute_batch(migration)?;
+        }
+        if !pending.is_empty() {
+            transaction.pragma_update(None, "user_version", migrations.len())?;
         }
         transaction.commit()?;
         Ok(connection)
@@ -76,8 +82,21 @@ impl Repository {
         fs::create_dir_all(&folder)?;
         Self::migrate(
             &folder.join("library.sqlite"),
-            include_str!("../migrations/library.sql"),
+            &[
+                include_str!("../migrations/library.sql"),
+                include_str!("../migrations/library_v2.sql"),
+            ],
         )
+    }
+
+    pub fn work_lock(&self, id: &str) -> Result<File, Error> {
+        let path = self.root.join("vaults").join(id).join("work.lock");
+        Ok(OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?)
     }
 
     pub fn restore(&self) -> Result<Option<Vault>, Error> {
@@ -88,7 +107,7 @@ impl Repository {
         Ok(vault)
     }
 
-    fn active(&self) -> Result<Option<Vault>, Error> {
+    pub fn active(&self) -> Result<Option<Vault>, Error> {
         let row: Option<(String, String)> = self
             .registry
             .query_row(
@@ -141,6 +160,40 @@ impl Repository {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn upgrades_a_phase_one_database_in_place() {
+        let storage = tempdir().unwrap();
+        let repository = Repository::open(storage.path()).unwrap();
+        let id = Uuid::new_v4().to_string();
+        let library = storage.path().join("vaults").join(&id);
+        fs::create_dir_all(&library).unwrap();
+        let previous = Connection::open(library.join("library.sqlite")).unwrap();
+        previous
+            .execute_batch(include_str!("../migrations/library.sql"))
+            .unwrap();
+        previous.pragma_update(None, "user_version", 1).unwrap();
+        previous
+            .execute(
+                "INSERT INTO articles (id, relative_path, title) VALUES ('one', 'one.md', 'One')",
+                [],
+            )
+            .unwrap();
+        previous
+            .execute(
+                "INSERT INTO reading_state (article_id, favorite) VALUES ('one', 1)",
+                [],
+            )
+            .unwrap();
+        drop(previous);
+        let upgraded = repository.library(&id).unwrap();
+        let favorite: bool = upgraded.query_row("SELECT r.favorite FROM reading_state r JOIN articles a ON a.id = r.article_id WHERE a.thumbnail IS NULL", [], |row| row.get(0)).unwrap();
+        assert!(favorite);
+        let version: u32 = upgraded
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+    }
 
     #[test]
     fn restore_and_relink_preserve_library_identity_and_fts() {

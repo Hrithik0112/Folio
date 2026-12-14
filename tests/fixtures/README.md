@@ -2,6 +2,8 @@
 
 Run `python3 tests/fixtures/generate.py` from the repository root. This writes synthetic, reproducible fixtures under the ignored `generated/` directory.
 
+Then run `cargo test --manifest-path src-tauri/Cargo.toml checks_phase_zero_exporter_fixtures -- --ignored` to exercise the corpus through the importer. To check an extracted exporter batch with one or more images per document, set `FOLIO_EXTRACTED_EXPORT` to its path and run the ignored `checks_extracted_exporter_batch` test.
+
 | Fixture | Expected result |
 | --- | --- |
 | `single-article.zip` | One article with an X source ID, one local image, a table, a fenced code block, and two distinct outline anchors for repeated headings. |
