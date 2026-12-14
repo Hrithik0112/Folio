@@ -437,7 +437,12 @@ pub fn copy_reader_code(app: AppHandle, text: String) -> Result<(), CommandError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{db::Repository, library::reconcile};
+    use crate::{
+        db::Repository,
+        library::reconcile,
+        organization::{self, Change, Group},
+        search::search,
+    };
     use std::fs;
 
     #[test]
@@ -452,18 +457,17 @@ mod tests {
         let thumbnail = include_bytes!("../icons/icon.png");
         fs::write(images.join("reader diagram.png"), thumbnail).unwrap();
         fs::write(images.join("other.png"), thumbnail).unwrap();
-        fs::write(
-            vault.path.join("nested/reader.md"),
-            concat!(
-                "---\ntitle: Local reading\n---\n",
-                "## Diagram\n\n![Image](images/reader%20diagram.png)\n\n",
-                "![Remote](https://example.invalid/image.png)\n\n",
-                "![Missing](images/missing.png)\n\n",
-                "A paragraph for position restoration.\n",
-            ),
-        )
-        .unwrap();
+        let source_path = vault.path.join("nested/reader.md");
+        let source = concat!(
+            "---\ntitle: Local reading\n---\n",
+            "## Diagram\n\n![Image](images/reader%20diagram.png)\n\n",
+            "![Remote](https://example.invalid/image.png)\n\n",
+            "![Missing](images/missing.png)\n\n",
+            "A paragraph for position restoration.\n",
+        );
+        fs::write(&source_path, source).unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
+        assert_eq!(search(&db, "restoration", None).unwrap().hits.len(), 1);
         let id: String = db
             .query_row("SELECT id FROM articles", [], |row| row.get(0))
             .unwrap();
@@ -496,13 +500,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reading.status, "reading");
+
+        let series_id = organization::apply(
+            &mut db,
+            Change::SaveGroup {
+                group: Group::Series,
+                id: None,
+                name: "Local series".into(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        organization::apply(
+            &mut db,
+            Change::AssignSeries {
+                article_id: id.clone(),
+                series_id: series_id.clone(),
+                part: Some(7),
+                supplemental: false,
+            },
+        )
+        .unwrap();
+        organization::apply(
+            &mut db,
+            Change::ToggleFavorite {
+                article_id: id.clone(),
+            },
+        )
+        .unwrap();
         drop(db);
+        drop(repository);
+        drop(sessions);
+
+        let repository = Repository::open(storage.path()).unwrap();
+        let vault = repository.restore().unwrap().unwrap();
         let db = repository.library(&vault.id).unwrap();
+        let sessions = ReaderSessions::default();
         let reopened = open_article(&vault, &db, &sessions, &id).unwrap();
         assert_eq!(reopened.reading.progress, 0.6);
         assert_eq!(
             reopened.reading.anchor.unwrap().quote.as_deref(),
             Some("position restoration")
+        );
+        let organizer =
+            serde_json::to_value(organization::article_organization(&db, &id).unwrap()).unwrap();
+        assert_eq!(organizer["favorite"], true);
+        assert_eq!(organizer["series"][0]["seriesId"], series_id);
+        assert_eq!(organizer["series"][0]["part"], 7);
+        assert_eq!(fs::read_to_string(source_path).unwrap(), source);
+        assert_eq!(
+            fs::read(images.join("reader diagram.png")).unwrap(),
+            thumbnail
         );
         let completed = save_reading(
             &db,

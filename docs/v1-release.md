@@ -32,11 +32,21 @@ codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Folio.ap
 
 Mount the disk image and copy **Folio.app** to a location you control. The local build uses an ad-hoc signature. A public installer needs Developer ID signing and notarization through the release account. [Tauri macOS distribution documentation](https://v2.tauri.app/distribute/sign/macos/)
 
-## Known limits and release checks
+## Release verification
 
-- One vault is active at a time. Original ZIPs produced by the installed exporter still need an end-to-end check. Import tests use synthetic ZIPs and the already-extracted nine-post exporter batch.
-- The WKWebView smoke test runs the real frontend with fixture native commands and outbound connections denied for the test process. The native Rust suite separately tests SQLite, vault watching, recovery, and local assets. Full packaged-app picker, drag-and-drop, relaunch, and VoiceOver workflows still require end-to-end verification.
+- The optimized native tests replay synthetic single and bulk ZIP imports, verify duplicate handling and exact Markdown and image bytes, and exercise live macOS filesystem events. The reader test reopens a fresh registry and reader session and checks that the reading position, favorite, series part, and original source bytes survive.
+- The local DMG passed `hdiutil verify`. A separate ad-hoc signed QA copy of the same release, built with its own app identifier, launched under a sandbox profile denying outbound connections, opened an existing fixture vault through the native folder picker, and displayed the indexed Markdown. The WKWebView fixture test separately verifies offline frontend workflows for search, reading, backup preview, and rebuild.
+
+## Remaining V1 checks
+
+- Run the installed exporter's original single-article, regular-post, image-only-post, and mixed bulk ZIPs through Folio. The current suite covers synthetic ZIPs and an already-extracted nine-post exporter batch.
+- On the packaged app, verify ZIP and folder import through the file picker and drag-and-drop, backup and recovery, and settings, series, and reading position after a full quit and relaunch. Complete the keyboard-only and VoiceOver workflows on the packaged app.
+- Measure packaged startup, WebView memory, scrolling, and keystroke-to-visible search using the procedure in the performance report and the targets in the PRD.
+- Sign the public installer with Developer ID, notarize it, and validate the distributed artifact. The local DMG uses an ad-hoc signature.
+
+## Known limits
+
+- One vault is active at a time.
 - Remote images stay disabled. PDF, EPUB, annotations and cloud sync are outside the V1 feature set.
-- The local DMG has no Developer ID signature or notarization. Use signed and notarized artifacts for public distribution.
 
 [Performance report](performance.md)
