@@ -23,11 +23,12 @@ import {
   jobActive,
   restoreVault,
 } from "./native";
-import type { Article, Job, LibrarySort, VaultSelection } from "./native";
+import type { Job, LibrarySort, VaultSelection } from "./native";
 import { ImportControls, ImportPanel } from "./ImportPanel";
 import { LibraryList } from "./LibraryList";
 import { useImports } from "./useImports";
 import { useLibrary } from "./useLibrary";
+import Reader from "./reader/Reader";
 import {
   limits,
   loadPreference,
@@ -166,7 +167,10 @@ export default function App() {
   const job = selection?.job ?? null;
   const activeJobId = jobActive(job) ? job?.id : undefined;
   const [sort, setSort] = useState<LibrarySort>("imported");
-  const [selectedArticle, setSelected] = useState<Article | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [readerFocus, setReaderFocus] = useState(false);
+  const [readingRevision, setReadingRevision] = useState(0);
+  const restoredVault = useRef<string | null>(null);
   const onError = useCallback(
     (failure: unknown) => setError(errorMessage(failure)),
     [],
@@ -177,13 +181,23 @@ export default function App() {
     imports.report && imports.report.status !== "running"
       ? imports.report.id
       : "";
-  const revision = `${activeJobId || job?.status || ""}:${completedImport}`;
+  const revision = `${activeJobId || job?.status || ""}:${completedImport}:${readingRevision}`;
   const library = useLibrary(vaultId, view.id, sort, revision, onError);
-  const selected =
-    library.page?.articles.find(
-      (article) => article.id === selectedArticle?.id,
-    ) ?? selectedArticle;
-  const showNav = compact ? drawer : nav;
+  const focused = Boolean(readerFocus && selectedId && vaultId);
+  const showNav = !focused && (compact ? drawer : nav);
+  const readingChanged = useCallback(
+    () => setReadingRevision((value) => value + 1),
+    [],
+  );
+  const selectArticle = useCallback(
+    (id: string | null) => {
+      setSelectedId(id);
+      if (vaultId) savePreference(`last-article.${vaultId}`, id);
+      if (!id) setReaderFocus(false);
+    },
+    [vaultId],
+  );
+  const closeArticle = useCallback(() => selectArticle(null), [selectArticle]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1050px)");
@@ -217,8 +231,22 @@ export default function App() {
         const result = await action();
         if (result) {
           setSelection(result);
-          setView(views[0]);
-          setSelected(null);
+          const nextVault = result.vault.available ? result.vault.id : null;
+          if (restoredVault.current !== nextVault) {
+            restoredVault.current = nextVault;
+            setView(views[0]);
+            setReaderFocus(false);
+            setSelectedId(
+              nextVault
+                ? loadPreference(
+                    `last-article.${nextVault}`,
+                    null,
+                    (value): value is string | null =>
+                      typeof value === "string",
+                  )
+                : null,
+            );
+          }
           setDrawer(false);
         }
       } catch (failure) {
@@ -294,7 +322,7 @@ export default function App() {
 
   return (
     <div
-      className="app"
+      className={focused ? "app app--reader-focus" : "app"}
       style={widths}
       onKeyDown={(event) => {
         if (event.key === "Escape") setDrawer(false);
@@ -404,7 +432,7 @@ export default function App() {
                       aria-current={view.name === name ? "page" : undefined}
                       onClick={() => {
                         setView(item);
-                        setSelected(null);
+                        selectArticle(null);
                         setDrawer(false);
                       }}
                     >
@@ -430,18 +458,18 @@ export default function App() {
             )}
           </>
         )}
-        {list && (
+        {list && !focused && (
           <>
             <LibraryList
               name={view.name}
               empty={view.empty}
               page={library.page}
-              selected={selected?.id}
+              selected={selectedId ?? undefined}
               sort={sort}
               available={Boolean(vaultId)}
               loadingNext={library.loadingNext}
               onSort={setSort}
-              onSelect={setSelected}
+              onSelect={(article) => selectArticle(article.id)}
               onNext={() => void library.nextPage()}
             />
             <Divider
@@ -451,22 +479,19 @@ export default function App() {
             />
           </>
         )}
-        <main className="reader" aria-label="Reader">
-          {selected ? (
-            <article className="article-preview">
-              {selected.thumbnail && <img src={selected.thumbnail} alt="" />}
-              <h1>{selected.title}</h1>
-              <p>
-                {[
-                  selected.author,
-                  `${selected.minutes} min read`,
-                  selected.status,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </article>
-          ) : (
+        {selectedId && vaultId ? (
+          <Reader
+            key={`${vaultId}:${selectedId}`}
+            vaultId={vaultId}
+            articleId={selectedId}
+            focused={focused}
+            onFocus={setReaderFocus}
+            onStatus={readingChanged}
+            onError={onError}
+            onUnavailable={closeArticle}
+          />
+        ) : (
+          <main className="reader" aria-label="Reader">
             <div className="empty-state">
               <span className="empty-icon">
                 {vault?.available ? <FileText /> : <BookOpen />}
@@ -531,8 +556,8 @@ export default function App() {
                 </>
               )}
             </div>
-          )}
-        </main>
+          </main>
+        )}
       </div>
       {imports.report && (
         <ImportPanel

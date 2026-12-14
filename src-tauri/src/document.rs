@@ -50,7 +50,7 @@ pub fn is_markdown(path: &Path) -> bool {
         })
 }
 
-pub fn read_document(path: &Path) -> io::Result<Document> {
+pub fn read_source(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take(MARKDOWN_LIMIT + 1)
@@ -58,9 +58,20 @@ pub fn read_document(path: &Path) -> io::Result<Document> {
     if bytes.len() as u64 > MARKDOWN_LIMIT {
         return Err(io::Error::other("Markdown file exceeds 20 MiB."));
     }
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| io::Error::other("Markdown must be UTF-8."))?;
-    Ok(parse(path, text.trim_start_matches('\u{feff}'), &bytes))
+    String::from_utf8(bytes).map_err(|_| io::Error::other("Markdown must be UTF-8."))
+}
+
+pub fn read_document(path: &Path) -> io::Result<Document> {
+    let text = read_source(path)?;
+    Ok(parse(
+        path,
+        text.trim_start_matches('\u{feff}'),
+        text.as_bytes(),
+    ))
+}
+
+pub fn reader_markdown(text: &str) -> &str {
+    frontmatter(text.trim_start_matches('\u{feff}')).1
 }
 
 fn parse(path: &Path, text: &str, original: &[u8]) -> Document {
