@@ -7,7 +7,11 @@ export type Job = {
   filesFound: number;
   unreadableEntries: number;
 };
-export type VaultSelection = { vault: Vault; job: Job | null };
+export type VaultSelection = {
+  vault: Vault;
+  job: Job | null;
+  watching?: boolean;
+};
 
 export const desktop = isTauri();
 export const restoreVault = () =>
@@ -38,17 +42,35 @@ export function jobActive(job: Job | null | undefined) {
 
 export type LibraryView =
   "all" | "inbox" | "reading" | "completed" | "favorites";
-export type LibrarySort = "imported" | "modified" | "title" | "lastOpened";
+export type LibrarySort =
+  | "imported"
+  | "modified"
+  | "title"
+  | "lastOpened"
+  | "seriesPosition"
+  | "collectionOrder";
+export type LibraryScope = {
+  kind: "topic" | "collection" | "series";
+  id: string;
+};
+export type LibraryFilter = {
+  scope: LibraryScope | null;
+  tagId: string | null;
+};
+export type ArticleStatus = "unread" | "reading" | "completed";
 type Cursor = { key: string; row: number };
 export type Article = {
   id: string;
   title: string;
   author: string | null;
   minutes: number;
-  status: "unread" | "reading" | "completed";
+  status: ArticleStatus;
   favorite: boolean;
   thumbnail: string | null;
   sourceUrl: string | null;
+  seriesPart?: number | null;
+  supplemental?: boolean;
+  duplicatePart?: boolean;
 };
 export type LibraryPage = {
   articles: Article[];
@@ -78,7 +100,9 @@ export const listArticles = (
   view: LibraryView,
   sort: LibrarySort,
   cursor: Cursor | null,
-) => invoke<LibraryPage>("list_articles", { vaultId, view, sort, cursor });
+  filter: LibraryFilter,
+) =>
+  invoke<LibraryPage>("list_articles", { vaultId, view, sort, cursor, filter });
 export const chooseImport = (folder: boolean, policy: DuplicatePolicy) =>
   invoke<ImportReport | null>("choose_import", { folder, policy });
 export const importStatus = () => invoke<ImportReport | null>("import_status");
@@ -126,3 +150,108 @@ export const copyReaderCode = (text: string) =>
   desktop
     ? invoke<void>("copy_reader_code", { text })
     : navigator.clipboard.writeText(text);
+
+export type SearchHit = {
+  id: string;
+  title: string;
+  author: string | null;
+  snippet: { text: string; hit: boolean }[];
+};
+export type SearchPage = { hits: SearchHit[]; next: number | null };
+export type Group = "tag" | "collection" | "series";
+export type Named = { id: string; name: string; count: number };
+export type Topic = Named & { parentId: string | null };
+export type SeriesSuggestion = {
+  articleId: string;
+  title: string;
+  suggestion: { name: string; part: number };
+};
+export type Organization = {
+  topics: Topic[];
+  tags: Named[];
+  collections: Named[];
+  series: Named[];
+  suggestions: SeriesSuggestion[];
+};
+export type SeriesMembership = {
+  seriesId: string;
+  name: string;
+  part: number;
+  supplemental: boolean;
+};
+export type ArticleOrganization = {
+  topicId: string | null;
+  tagIds: string[];
+  collectionIds: string[];
+  series: SeriesMembership[];
+  favorite: boolean;
+  status: ArticleStatus;
+  suggestion: SeriesSuggestion["suggestion"] | null;
+};
+export type SeriesPart = {
+  articleId: string;
+  title: string;
+  part: number;
+  supplemental: boolean;
+  status: ArticleStatus;
+  duplicate: boolean;
+};
+export type SeriesDetails = {
+  name: string;
+  parts: SeriesPart[];
+  gaps: { start: number; end: number }[];
+  gapCount: number;
+  completed: number;
+};
+export type OrganizationChange =
+  | {
+      type: "saveTopic";
+      id: string | null;
+      name: string;
+      parentId: string | null;
+    }
+  | { type: "saveGroup"; group: Group; id: string | null; name: string }
+  | { type: "removeTag"; id: string }
+  | { type: "mergeTags"; from: string; into: string }
+  | { type: "assignTopic"; articleId: string; topicId: string | null }
+  | { type: "assignTag"; articleId: string; tagId: string; included: boolean }
+  | {
+      type: "assignCollection";
+      articleId: string;
+      collectionId: string;
+      included: boolean;
+    }
+  | {
+      type: "moveCollection";
+      articleId: string;
+      collectionId: string;
+      direction: "up" | "down";
+    }
+  | {
+      type: "assignSeries";
+      articleId: string;
+      seriesId: string;
+      part: number | null;
+      supplemental: boolean;
+    }
+  | { type: "confirmSuggestion"; articleId: string }
+  | { type: "setStatus"; articleId: string; status: ArticleStatus }
+  | { type: "toggleFavorite"; articleId: string };
+
+export const searchArticles = (
+  vaultId: string,
+  query: string,
+  offset: number | null,
+) => invoke<SearchPage>("search_articles", { vaultId, query, offset });
+export const getOrganization = (vaultId: string) =>
+  invoke<Organization>("organization_overview", { vaultId });
+export const getArticleOrganization = (vaultId: string, articleId: string) =>
+  invoke<ArticleOrganization>("article_organization", { vaultId, articleId });
+export const getSeriesDetails = (vaultId: string, seriesId: string) =>
+  invoke<SeriesDetails>("series_details", { vaultId, seriesId });
+export const changeOrganization = (
+  vaultId: string,
+  change: OrganizationChange,
+) => invoke<string | null>("change_organization", { vaultId, change });
+export const revealArticle = (vaultId: string, articleId: string) =>
+  invoke<void>("reveal_article", { vaultId, articleId });

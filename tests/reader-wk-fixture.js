@@ -61,6 +61,10 @@ let copied = "";
 let imageRequests = 0;
 const requestedImages = new Set();
 let callbacks = 0;
+let favorite = false;
+let tagIds = [];
+const tags = [{ id: "cloud", name: "Cloud systems", count: 1 }];
+const searches = [];
 
 window.isTauri = true;
 window.__TAURI_INTERNALS__ = {
@@ -84,10 +88,61 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case "list_articles":
         return {
-          articles: [{ ...article, status: position.status }],
+          articles: [{ ...article, status: position.status, favorite }],
           next: null,
           counts: [1, 1, 0, 0, 0],
         };
+      case "organization_overview":
+        return {
+          topics: [],
+          tags,
+          collections: [],
+          series: [],
+          suggestions: [],
+        };
+      case "article_organization":
+        return {
+          topicId: null,
+          tagIds,
+          collectionIds: [],
+          series: [],
+          favorite,
+          status: position.status,
+          suggestion: null,
+        };
+      case "change_organization":
+        if (args.change.type === "toggleFavorite") favorite = !favorite;
+        if (args.change.type === "assignTag")
+          tagIds = args.change.included ? [args.change.tagId] : [];
+        if (args.change.type === "setStatus")
+          position = { ...position, status: args.change.status };
+        return null;
+      case "search_articles": {
+        searches.push(args.query);
+        if (args.query === "slow") {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return {
+            hits: [
+              { id: "slow", title: "Stale result", author: null, snippet: [] },
+            ],
+            next: null,
+          };
+        }
+        return {
+          hits: [
+            {
+              id: article.id,
+              title: article.title,
+              author: article.author,
+              snippet: [
+                { text: "Cloud systems", hit: true },
+                { text: " <literal excerpt>", hit: false },
+              ],
+            },
+          ],
+          next: null,
+        };
+      }
       case "get_reader_article":
         return {
           ...article,
@@ -137,14 +192,58 @@ async function until(predicate, message) {
 function keyboard(key, options = {}) {
   window.dispatchEvent(new KeyboardEvent("keydown", { key, ...options }));
 }
+function typeIn(input, text) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+    input,
+    text,
+  );
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
 const report = (detail) =>
   window.webkit.messageHandlers.readerSmoke.postMessage({ detail });
 
 async function run() {
   report("Checking library and article rendering.");
   await until(() => find(".article-row"), "Library did not load");
-  click(".article-row");
+  keyboard("k", { metaKey: true });
+  await until(
+    () => find(".search-palette input"),
+    "Command palette did not open from Cmd+K",
+  );
+  const search = find(".search-palette input");
+  typeIn(search, "slow");
+  await until(() => searches.includes("slow"), "Debounced search was not sent");
+  typeIn(search, 'tag:"Cloud systems"');
+  await until(
+    () =>
+      searches.includes('tag:"Cloud systems"') && find(".palette-snippet mark"),
+    "Search did not render the newest highlighted results",
+  );
+  await sleep(470);
+  check(
+    !find(".palette-results").textContent.includes("Stale result"),
+    "A stale search response replaced the results",
+  );
+  search.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
   await until(() => find(".reader-markdown h2"), "Markdown did not render");
+  keyboard("d", { metaKey: true });
+  await until(
+    () => find('[aria-label="Favorite article"][aria-pressed="true"]'),
+    "Cmd+D did not favorite the article",
+  );
+  click('[aria-label="Organize article"]');
+  await until(
+    () => find(".tag-checks input"),
+    "Article tags did not open in the organization dialog",
+  );
+  click(".tag-checks input");
+  await until(
+    () => tagIds.includes("cloud") && find(".tag-checks input").checked,
+    "Tag assignment did not persist",
+  );
+  click('.organization-dialog [aria-label="Close dialog"]');
   check(find("#diagram-1"), "Duplicate headings did not get unique anchors");
   check(find(".reader-table table"), "The table was not rendered");
   check(
@@ -250,7 +349,7 @@ async function run() {
   window.webkit.messageHandlers.readerSmoke.postMessage({
     passed: true,
     detail:
-      "WKWebView passed: long Markdown, lazy local images, image zoom, outline, find, copy, typography, focus, and position restore.",
+      "WKWebView passed: keyboard search, stale-result protection, favorite and tag actions, and the reader workflow.",
   });
 }
 

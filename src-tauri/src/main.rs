@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod catalog_commands;
 mod db;
 mod document;
 mod error;
@@ -7,7 +8,10 @@ mod import_commands;
 mod importer;
 mod jobs;
 mod library;
+mod organization;
 mod reader;
+mod search;
+mod watch;
 
 use std::sync::Mutex;
 
@@ -26,12 +30,14 @@ struct AppState {
     jobs: Jobs,
     imports: importer::Imports,
     reader: reader::ReaderSessions,
+    watcher: watch::VaultWatcher,
 }
 
 #[derive(Serialize)]
 struct VaultSelection {
     vault: Vault,
     job: Option<Job>,
+    watching: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,14 +60,31 @@ fn selection(
     let Some(vault) = operation(&mut repository)? else {
         return Ok(None);
     };
-    let job = if vault.available {
+    let (job, watching) = if vault.available {
+        let handle = app.clone();
+        let watching = state.watcher.start(
+            &vault,
+            repository.library(&vault.id)?,
+            repository.work_lock(&vault.id)?,
+            move |change| {
+                let _ = handle.emit_to("main", "library:changed", change);
+            },
+        );
         let db = repository.library(&vault.id)?;
         let lock = repository.work_lock(&vault.id)?;
-        Some(state.jobs.start(vault.path.clone(), db, lock))
+        (
+            Some(state.jobs.start(vault.path.clone(), db, lock)),
+            watching,
+        )
     } else {
-        None
+        state.watcher.stop();
+        (None, false)
     };
-    Ok(Some(VaultSelection { vault, job }))
+    Ok(Some(VaultSelection {
+        vault,
+        job,
+        watching,
+    }))
 }
 
 #[tauri::command]
@@ -169,6 +192,48 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             )?,
         ],
     )?;
+    let article = Submenu::with_items(
+        app,
+        "Article",
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "library-search",
+                "Search Library…",
+                true,
+                Some("CmdOrCtrl+K"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "library-favorite",
+                "Toggle Favorite",
+                true,
+                Some("CmdOrCtrl+D"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "library-organize",
+                "Organize Article…",
+                true,
+                Some("CmdOrCtrl+Shift+T"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "library-mark-read",
+                "Toggle Read Status",
+                true,
+                Some("CmdOrCtrl+Shift+R"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "library-reveal",
+                "Reveal in Finder",
+                true,
+                None::<&str>,
+            )?,
+        ],
+    )?;
     let window = Submenu::with_items(
         app,
         "Window",
@@ -185,6 +250,20 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(
                 app,
+                "library-toggle-nav",
+                "Toggle Library Navigation",
+                true,
+                Some("CmdOrCtrl+1"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "library-toggle-list",
+                "Toggle Article List",
+                true,
+                Some("CmdOrCtrl+2"),
+            )?,
+            &MenuItem::with_id(
+                app,
                 "reader-focus",
                 "Focus Mode",
                 true,
@@ -199,7 +278,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             )?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
+    Menu::with_items(app, &[&app_menu, &file, &edit, &article, &view, &window])
 }
 
 fn main() {
@@ -214,6 +293,7 @@ fn main() {
                 jobs: Jobs::default(),
                 imports: importer::Imports::default(),
                 reader: reader::ReaderSessions::default(),
+                watcher: watch::VaultWatcher::default(),
             });
             Ok(())
         })
@@ -228,6 +308,8 @@ fn main() {
                 "reader-find" | "reader-focus" | "reader-outline"
             ) {
                 let _ = app.emit_to("main", "menu:reader-action", event.id().as_ref());
+            } else if event.id().as_ref().starts_with("library-") {
+                let _ = app.emit_to("main", "menu:library-action", event.id().as_ref());
             }
         })
         .on_window_event(|window, event| {
@@ -249,7 +331,13 @@ fn main() {
             reader::get_reader_image,
             reader::save_reader_position,
             reader::open_reader_link,
-            reader::copy_reader_code
+            reader::copy_reader_code,
+            catalog_commands::search_articles,
+            catalog_commands::organization_overview,
+            catalog_commands::article_organization,
+            catalog_commands::series_details,
+            catalog_commands::change_organization,
+            catalog_commands::reveal_article
         ])
         .run(tauri::generate_context!())
         .expect("could not start Folio");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -12,23 +12,37 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelsTopLeft,
+  Search,
   Star,
 } from "lucide-react";
 import {
   cancelJob,
+  changeOrganization,
   chooseVault,
   desktop,
   errorMessage,
   getJob,
   jobActive,
   restoreVault,
+  revealArticle,
 } from "./native";
-import type { Job, LibrarySort, VaultSelection } from "./native";
+import type {
+  Job,
+  LibraryScope,
+  LibrarySort,
+  OrganizationChange,
+  VaultSelection,
+} from "./native";
 import { ImportControls, ImportPanel } from "./ImportPanel";
 import { LibraryList } from "./LibraryList";
 import { useImports } from "./useImports";
 import { useLibrary } from "./useLibrary";
 import Reader from "./reader/Reader";
+import SearchPalette from "./catalog/SearchPalette";
+import OrganizationDialog from "./catalog/OrganizationDialog";
+import OrganizationNav from "./catalog/OrganizationNav";
+import SeriesPanel from "./catalog/SeriesPanel";
+import { useCatalog } from "./catalog/useCatalog";
 import {
   limits,
   loadPreference,
@@ -167,6 +181,9 @@ export default function App() {
   const job = selection?.job ?? null;
   const activeJobId = jobActive(job) ? job?.id : undefined;
   const [sort, setSort] = useState<LibrarySort>("imported");
+  const [scope, setScope] = useState<LibraryScope | null>(null);
+  const [tagId, setTagId] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<"search" | "organization" | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readerFocus, setReaderFocus] = useState(false);
   const [readingRevision, setReadingRevision] = useState(0);
@@ -182,7 +199,26 @@ export default function App() {
       ? imports.report.id
       : "";
   const revision = `${activeJobId || job?.status || ""}:${completedImport}:${readingRevision}`;
-  const library = useLibrary(vaultId, view.id, sort, revision, onError);
+  const filter = useMemo(() => ({ scope, tagId }), [scope, tagId]);
+  const library = useLibrary(vaultId, view.id, sort, revision, filter, onError);
+  const catalog = useCatalog(
+    vaultId,
+    selectedId,
+    scope?.kind === "series" ? scope.id : null,
+    revision,
+    onError,
+  );
+  const currentArticle = catalog.article;
+  const shelf =
+    catalog.overview && scope
+      ? (scope.kind === "topic"
+          ? catalog.overview.topics
+          : scope.kind === "collection"
+            ? catalog.overview.collections
+            : catalog.overview.series
+        ).find((item) => item.id === scope.id)
+      : null;
+  const libraryName = shelf?.name ?? view.name;
   const focused = Boolean(readerFocus && selectedId && vaultId);
   const showNav = !focused && (compact ? drawer : nav);
   const readingChanged = useCallback(
@@ -198,6 +234,67 @@ export default function App() {
     [vaultId],
   );
   const closeArticle = useCallback(() => selectArticle(null), [selectArticle]);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const openOrganization = useCallback(() => {
+    if (vaultId) setDialog("organization");
+  }, [vaultId]);
+  const openSearchResult = useCallback(
+    (id: string) => {
+      closeDialog();
+      setScope(null);
+      setTagId(null);
+      setView(views[0]);
+      setSort((sort) => (sort === "collectionOrder" ? "imported" : sort));
+      selectArticle(id);
+    },
+    [closeDialog, selectArticle],
+  );
+  const change = useCallback(
+    async (update: OrganizationChange) => {
+      if (!vaultId) return null;
+      const id = await changeOrganization(vaultId, update);
+      if (update.type === "removeTag" || update.type === "mergeTags") {
+        const removed = update.type === "removeTag" ? update.id : update.from;
+        setTagId((tag) =>
+          tag === removed
+            ? update.type === "mergeTags"
+              ? update.into
+              : null
+            : tag,
+        );
+      }
+      readingChanged();
+      return id;
+    },
+    [vaultId, readingChanged],
+  );
+  const favorite = useCallback(() => {
+    if (selectedId)
+      void change({ type: "toggleFavorite", articleId: selectedId }).catch(
+        onError,
+      );
+  }, [selectedId, change, onError]);
+  const markRead = useCallback(() => {
+    if (!selectedId || !currentArticle) return;
+    void change({
+      type: "setStatus",
+      articleId: selectedId,
+      status: currentArticle.status === "completed" ? "unread" : "completed",
+    }).catch(onError);
+  }, [selectedId, currentArticle, change, onError]);
+  const openScope = (next: LibraryScope) => {
+    setView(views[0]);
+    selectArticle(null);
+    setScope(next);
+    setSort(
+      next.kind === "collection"
+        ? "collectionOrder"
+        : next.kind === "series"
+          ? "seriesPosition"
+          : "imported",
+    );
+    setDrawer(false);
+  };
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1050px)");
@@ -235,6 +332,9 @@ export default function App() {
           if (restoredVault.current !== nextVault) {
             restoredVault.current = nextVault;
             setView(views[0]);
+            setScope(null);
+            setTagId(null);
+            setDialog(null);
             setReaderFocus(false);
             setSelectedId(
               nextVault
@@ -274,6 +374,149 @@ export default function App() {
       void listener.then((unlisten) => unlisten()).catch(console.error);
     };
   }, [run]);
+
+  useEffect(() => {
+    if (!desktop || !vaultId) return;
+    const listener = getCurrentWebviewWindow().listen<{
+      vaultId: string;
+      available: boolean;
+    }>("library:changed", ({ payload }) => {
+      if (payload.vaultId !== vaultId) return;
+      if (payload.available) readingChanged();
+      else {
+        setSelection((current) =>
+          current?.vault.id === payload.vaultId
+            ? {
+                vault: { ...current.vault, available: false },
+                job: null,
+                watching: false,
+              }
+            : current,
+        );
+        void run(restoreVault);
+      }
+    });
+    void listener.catch(onError);
+    return () => {
+      void listener.then((dispose) => dispose()).catch(console.error);
+    };
+  }, [vaultId, readingChanged, run, onError]);
+
+  const lastShortcut = useRef<{ action: string; at: number } | null>(null);
+  const shortcut = useCallback(
+    (action: string) => {
+      if (!vaultId || document.querySelector("dialog[open]")) return;
+      const now = performance.now();
+      if (
+        lastShortcut.current?.action === action &&
+        now - lastShortcut.current.at < 85
+      )
+        return;
+      lastShortcut.current = { action, at: now };
+      if (action === "library-search") setDialog("search");
+      if (action === "library-favorite") favorite();
+      if (action === "library-organize" && selectedId) openOrganization();
+      if (action === "library-mark-read") markRead();
+      if (action === "library-reveal" && selectedId)
+        void revealArticle(vaultId, selectedId).catch(onError);
+      if (action === "library-toggle-nav") {
+        setReaderFocus(false);
+        if (compact) setDrawer((value) => !value);
+        else setNav((value) => !value);
+      }
+      if (action === "library-toggle-list") {
+        setReaderFocus(false);
+        setList((value) => !value);
+      }
+    },
+    [
+      vaultId,
+      favorite,
+      selectedId,
+      openOrganization,
+      markRead,
+      onError,
+      compact,
+    ],
+  );
+
+  useEffect(() => {
+    if (!desktop) return;
+    const listener = getCurrentWebviewWindow().listen<string>(
+      "menu:library-action",
+      ({ payload }) => shortcut(payload),
+    );
+    void listener.catch(onError);
+    return () => {
+      void listener.then((dispose) => dispose()).catch(console.error);
+    };
+  }, [shortcut, onError]);
+
+  useEffect(() => {
+    function keydown(event: globalThis.KeyboardEvent) {
+      if (
+        !vaultId ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        const commands: Record<string, string> = {
+          k: "library-search",
+          d: "library-favorite",
+          "1": "library-toggle-nav",
+          "2": "library-toggle-list",
+        };
+        const action = commands[key];
+        if (action) {
+          event.preventDefault();
+          if (!event.repeat) shortcut(action);
+        }
+        return;
+      }
+      const target = event.target;
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        !(target instanceof HTMLElement) ||
+        target.closest(
+          "input, select, textarea, [contenteditable], .reader-find",
+        )
+      )
+        return;
+      if (
+        target.closest(".article-list, .reader-scroll") &&
+        (key === "r" || key === "t") &&
+        selectedId
+      ) {
+        event.preventDefault();
+        if (!event.repeat)
+          shortcut(key === "r" ? "library-mark-read" : "library-organize");
+      } else if (
+        target.closest(".article-list") &&
+        (key === "j" || key === "k")
+      ) {
+        const articles = library.page?.articles ?? [];
+        if (!articles.length) return;
+        event.preventDefault();
+        const current = articles.findIndex((row) => row.id === selectedId);
+        const next = Math.max(0, current + (key === "j" ? 1 : -1));
+        const found = articles[next];
+        if (found) selectArticle(found.id);
+        else if (key === "j") void library.nextPage();
+      }
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [library, vaultId, selectArticle, selectedId, shortcut]);
 
   useEffect(() => {
     if (!activeJobId) return;
@@ -367,6 +610,16 @@ export default function App() {
             </select>
           </label>
           {vaultId && (
+            <button
+              type="button"
+              className="button"
+              aria-keyshortcuts="Meta+K"
+              onClick={() => setDialog("search")}
+            >
+              <Search /> Search library
+            </button>
+          )}
+          {vaultId && (
             <ImportControls
               disabled={
                 busy || imports.choosing || imports.report?.status === "running"
@@ -427,17 +680,25 @@ export default function App() {
                       type="button"
                       key={name}
                       className={
-                        view.name === name ? "nav-item current" : "nav-item"
+                        !scope && view.name === name
+                          ? "nav-item current"
+                          : "nav-item"
                       }
-                      aria-current={view.name === name ? "page" : undefined}
+                      aria-current={
+                        !scope && view.name === name ? "page" : undefined
+                      }
                       onClick={() => {
                         setView(item);
+                        setScope(null);
+                        setSort((sort) =>
+                          sort === "collectionOrder" ? "imported" : sort,
+                        );
                         selectArticle(null);
                         setDrawer(false);
                       }}
                     >
                       <Icon /> {name}
-                      {library.page && (
+                      {!scope && library.page && (
                         <span className="view-count">
                           {library.page.counts[index]}
                         </span>
@@ -446,6 +707,16 @@ export default function App() {
                   );
                 })}
               </div>
+              {vaultId && (
+                <OrganizationNav
+                  overview={catalog.overview}
+                  scope={scope}
+                  tagId={tagId}
+                  open={openOrganization}
+                  onScope={openScope}
+                  onTag={setTagId}
+                />
+              )}
             </nav>
             {!compact && (
               <Divider
@@ -461,12 +732,25 @@ export default function App() {
         {list && !focused && (
           <>
             <LibraryList
-              name={view.name}
-              empty={view.empty}
+              name={libraryName}
+              empty={scope ? "No articles in this view" : view.empty}
               page={library.page}
               selected={selectedId ?? undefined}
               sort={sort}
               available={Boolean(vaultId)}
+              tags={catalog.overview?.tags ?? []}
+              tagId={tagId}
+              scope={scope}
+              onTag={setTagId}
+              series={
+                !selectedId && scope?.kind === "series" && catalog.series ? (
+                  <SeriesPanel
+                    details={catalog.series}
+                    current={null}
+                    select={selectArticle}
+                  />
+                ) : undefined
+              }
               loadingNext={library.loadingNext}
               onSort={setSort}
               onSelect={(article) => selectArticle(article.id)}
@@ -485,6 +769,20 @@ export default function App() {
             vaultId={vaultId}
             articleId={selectedId}
             focused={focused}
+            favorite={currentArticle?.favorite}
+            libraryStatus={currentArticle?.status}
+            onFavorite={favorite}
+            onOrganize={openOrganization}
+            seriesNavigation={
+              catalog.series && currentArticle?.series.length ? (
+                <SeriesPanel
+                  details={catalog.series}
+                  current={selectedId}
+                  select={selectArticle}
+                  inReader
+                />
+              ) : undefined
+            }
             onFocus={setReaderFocus}
             onStatus={readingChanged}
             onError={onError}
@@ -569,7 +867,12 @@ export default function App() {
       )}
       {job && (
         <footer className="status-bar">
-          <span role="status">{scanLabel(job)}</span>
+          <span role="status">
+            {scanLabel(job)}
+            {selection?.watching === false && vaultId
+              ? " · Live updates unavailable"
+              : ""}
+          </span>
           {jobActive(job) && (
             <button type="button" onClick={() => void stopScan()}>
               Cancel scan
@@ -585,6 +888,24 @@ export default function App() {
             </button>
           )}
         </footer>
+      )}
+      {vaultId && dialog === "search" && (
+        <SearchPalette
+          vaultId={vaultId}
+          revision={revision}
+          close={closeDialog}
+          open={openSearchResult}
+        />
+      )}
+      {vaultId && dialog === "organization" && (
+        <OrganizationDialog
+          overview={catalog.overview}
+          article={currentArticle}
+          articleId={selectedId}
+          vaultId={vaultId}
+          close={closeDialog}
+          change={change}
+        />
       )}
     </div>
   );

@@ -904,7 +904,7 @@ mod tests {
     use super::*;
     use crate::{
         db::Repository,
-        library::{library_page, reconcile, Sort, View},
+        library::{library_page, reconcile, LibraryFilter, Sort, View},
     };
     use std::time::{Duration, Instant};
     use zip::{write::SimpleFileOptions, ZipWriter};
@@ -1025,7 +1025,8 @@ mod tests {
 
         let mut db = repository.library(&vault.id).unwrap();
         reconcile(&mut db, &vault.path, || false, |_| {}).unwrap();
-        let page = library_page(&db, View::All, Sort::Title, None).unwrap();
+        let page =
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default()).unwrap();
         assert_eq!(page.counts, [4, 4, 0, 0, 0]);
         assert_eq!(page.articles.len(), 4);
         let stages: u64 = db
@@ -1061,7 +1062,7 @@ mod tests {
         recover(&mut db, &vault.path).unwrap();
         assert!(!partial.exists());
         assert_eq!(
-            library_page(&db, View::All, Sort::Title, None)
+            library_page(&db, View::All, Sort::Title, None, LibraryFilter::default())
                 .unwrap()
                 .counts[0],
             1

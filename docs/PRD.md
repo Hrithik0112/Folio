@@ -486,13 +486,15 @@ Phase 2 verification used the synthetic ZIP corpus and an extracted nine-post ba
 **Exit:** An imported article can be read entirely offline with intact diagrams and restored position; reader UI is comfortable and keyboard accessible.
 
 ### Phase 4 — Organization and search
-- [ ] Implement topic hierarchy, tag CRUD, collection membership and manual sorting.
-- [ ] Implement series detection suggestions, numeric sorting, gap handling and next unread.
-- [ ] Add FTS5 index, ranked search, filters and command palette.
-- [ ] Implement filesystem watching, debounce and startup reconciliation.
-- [ ] Add native menu shortcuts, favorites and status transitions.
+- [x] Implement topic hierarchy, tag CRUD, collection membership and manual sorting.
+- [x] Implement series detection suggestions, numeric sorting, gap handling and next unread.
+- [x] Add FTS5 index, ranked search, filters and command palette.
+- [x] Implement filesystem watching, debounce and startup reconciliation.
+- [x] Add native menu shortcuts, favorites and status transitions.
 
 **Exit:** Search and organization are persistent, and external edits are reflected without a full library rescan on every change.
+
+The native macOS watcher test verifies that edits replace search results and removals clear them. A separate reconciliation test verifies that a reported file change leaves unrelated files untouched. The WKWebView smoke test covers command palette keyboard navigation, stale responses, favorites and tags with fixture native commands.
 
 ### Phase 5 — V1 release hardening
 - [ ] Implement consistent metadata backup/restore and safe index rebuild.
