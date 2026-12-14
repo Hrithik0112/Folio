@@ -466,13 +466,15 @@ Estimates are rough focused implementation effort for one developer, not deadlin
 **Exit:** App launches, opens a vault, remembers it across restart and displays a responsive empty state.
 
 ### Phase 2 — Import and library
-- [ ] Implement safe staged ZIP extraction and Markdown/folder import.
-- [ ] Implement metadata parser, canonical X post identity and hash deduplication.
-- [ ] Preserve local asset paths and support thumbnails.
-- [ ] Index Markdown incrementally; add library pagination, sorting and reading views.
-- [ ] Add import progress, errors, retry, cancellation and interrupted-job cleanup.
+- [x] Implement safe staged ZIP extraction and Markdown/folder import.
+- [x] Implement metadata parser, canonical X post identity and hash deduplication.
+- [x] Preserve local asset paths and support thumbnails.
+- [x] Index Markdown incrementally; add library pagination, sorting and reading views.
+- [x] Add import progress, errors, retry, cancellation and interrupted-job cleanup.
 
 **Exit:** Actual extension exports import correctly and local image paths remain valid; malicious archives are rejected.
+
+Phase 2 verification used the synthetic ZIP corpus and an extracted nine-post batch from the exporter. Original exporter ZIPs remain part of release validation.
 
 ### Phase 3 — Reader
 - [ ] Render GFM with custom safe image, link, code and table components.

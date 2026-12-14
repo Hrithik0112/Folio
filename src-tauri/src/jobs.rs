@@ -1,6 +1,6 @@
 use std::{
-    fs::{self, ReadDir},
-    path::{Path, PathBuf},
+    fs::File,
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -8,6 +8,7 @@ use std::{
     thread,
 };
 
+use rusqlite::Connection;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -33,6 +34,8 @@ pub struct Job {
 struct Work {
     id: String,
     root: PathBuf,
+    db: Connection,
+    lock: File,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -48,7 +51,7 @@ struct Queue {
 pub struct Jobs(Arc<Mutex<Queue>>);
 
 impl Jobs {
-    pub fn start(&self, root: PathBuf) -> Job {
+    pub fn start(&self, root: PathBuf, db: Connection, lock: File) -> Job {
         let job = Job {
             id: Uuid::new_v4().to_string(),
             status: Status::Queued,
@@ -63,6 +66,8 @@ impl Jobs {
         queue.pending = Some(Work {
             id: job.id.clone(),
             root,
+            db,
+            lock,
             cancelled: cancelled.clone(),
         });
         queue.cancel = Some(cancelled);
@@ -125,62 +130,41 @@ impl Jobs {
         }
     }
 
-    fn scan(&self, work: Work) {
-        if work.cancelled.load(Ordering::Relaxed) {
+    fn scan(&self, mut work: Work) {
+        let cancelled = || work.cancelled.load(Ordering::Relaxed);
+        if cancelled() {
             return;
         }
         self.update(&work.id, Status::Running, 0, 0);
-        let Ok(root) = fs::read_dir(&work.root) else {
-            self.update(&work.id, Status::Failed, 0, 0);
-            return;
+        let result = work
+            .lock
+            .lock()
+            .map_err(crate::error::Error::from)
+            .and_then(|()| {
+                if cancelled() {
+                    return Ok(false);
+                }
+                crate::importer::recover(&mut work.db, &work.root)?;
+                crate::library::reconcile(&mut work.db, &work.root, cancelled, |progress| {
+                    self.update(&work.id, Status::Running, progress.files, progress.warnings);
+                })
+            });
+        let status = match result {
+            Ok(true) => Status::Completed,
+            Ok(false) => Status::Cancelled,
+            Err(_) => Status::Failed,
         };
-        let mut directories: Vec<ReadDir> = vec![root];
-        let mut files = 0;
-        let mut unreadable = 0;
-        let mut visited = 0_u64;
-
-        while let Some(folder) = directories.last_mut() {
-            if work.cancelled.load(Ordering::Relaxed) {
-                return;
-            }
-            match folder.next() {
-                Some(Ok(entry)) if !entry.file_name().to_string_lossy().starts_with('.') => {
-                    match entry.file_type() {
-                        Ok(kind) if kind.is_dir() => match fs::read_dir(entry.path()) {
-                            Ok(nested) => directories.push(nested),
-                            Err(_) => unreadable += 1,
-                        },
-                        Ok(kind) if kind.is_file() && is_markdown(&entry.path()) => files += 1,
-                        Err(_) => unreadable += 1,
-                        _ => {}
-                    }
-                }
-                Some(Err(_)) => unreadable += 1,
-                Some(Ok(_)) => {}
-                None => {
-                    directories.pop();
-                }
-            }
-            visited += 1;
-            if visited.is_multiple_of(128) {
-                self.update(&work.id, Status::Running, files, unreadable);
-            }
+        if let Some(job) = self.get(&work.id) {
+            self.update(&work.id, status, job.files_found, job.unreadable_entries);
         }
-        self.update(&work.id, Status::Completed, files, unreadable);
     }
-}
-
-fn is_markdown(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
-        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Repository;
+    use std::fs;
     use std::{
         os::unix::fs::symlink,
         time::{Duration, Instant},
@@ -193,7 +177,15 @@ mod tests {
             working: true,
             ..Queue::default()
         })));
-        let job = jobs.start(PathBuf::from("unused"));
+        let folder = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let mut repo = Repository::open(folder.path()).unwrap();
+        let vault = repo.select(root.path(), false).unwrap();
+        let job = jobs.start(
+            vault.path,
+            repo.library(&vault.id).unwrap(),
+            repo.work_lock(&vault.id).unwrap(),
+        );
         assert!(jobs.cancel(&job.id).unwrap().status == Status::Cancelled);
         jobs.update(&job.id, Status::Completed, 42, 0);
         let current = jobs.get(&job.id).unwrap();
@@ -212,7 +204,14 @@ mod tests {
         symlink(root.join("nested/visible.MARKDOWN"), root.join("linked.md")).unwrap();
 
         let jobs = Jobs::default();
-        let job = jobs.start(root.to_owned());
+        let storage = tempdir().unwrap();
+        let mut repo = Repository::open(storage.path()).unwrap();
+        let vault = repo.select(root, false).unwrap();
+        let job = jobs.start(
+            vault.path,
+            repo.library(&vault.id).unwrap(),
+            repo.work_lock(&vault.id).unwrap(),
+        );
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let current = jobs.get(&job.id).unwrap();
