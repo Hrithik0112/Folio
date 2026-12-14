@@ -26,3 +26,11 @@ npm run build
 cargo test --locked --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml \
   profile_release_libraries -- --ignored --nocapture
 ```
+
+## Packaged-app measurements still due
+
+Use the installed release build with representative local libraries of 1,000 and 10,000 articles. Let the initial scan finish before timing a reopen.
+
+- Measure 20 process launches per library from a full quit to the point when the app responds to opening the search palette. Record p50 and p95, and call out the first launch after reboot separately from launches with warm macOS caches.
+- Record idle app and attributable WebKit memory after each library settles. Use Activity Monitor or Instruments to identify the helpers belonging to the Folio instance, and report the app and helper figures and the measured memory metric.
+- Record scroll frame timing on a long Markdown article with local images, and time from the final search keystroke until result rows are visible. Compare the observed frame rate and UI-visible search latency against the PRD targets.

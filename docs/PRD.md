@@ -522,12 +522,13 @@ The native macOS watcher test verifies that edits replace search results and rem
 
 Release gates:
 - [ ] Real exporter sample archives for both URL forms and tweet/article content types work.
-- [ ] Single/bulk imports preserve images and correctly handle duplicates.
-- [ ] Existing vault files are not changed by opening, searching or reading.
-- [ ] Imports into a writable existing-folder vault create bundles in `Library/`. A read-only vault still opens and prompts the user to choose a writable vault on import.
+- [x] Synthetic single and bulk imports preserve image bytes and correctly handle duplicates.
+- [x] The native regression verifies that opening, searching, and reading preserve the original Markdown and image bytes in an existing vault.
+- [x] Native imports create bundles in `Library/`. The regression suite covers an unusable import destination and verifies that the vault remains readable.
+- [ ] Confirm the packaged app opens a read-only vault and shows the prompt to choose a writable vault on import.
 - [ ] Restart preserves metadata, settings, series and reading position.
 - [x] Index rebuild and backup restore preserve user-created metadata in automated tests.
-- [ ] External file rename/edit/delete and missing vault cases are recoverable.
+- [x] Native watcher and reconciliation tests cover external file changes and removals. Registry tests cover a missing vault and relinking it without losing its index.
 - [ ] Keyboard-only core workflow and VoiceOver smoke checks complete.
 - [ ] Offline mode confirmed with network disabled.
 - [ ] Performance report and known limitations included; no critical security or data-loss bugs.

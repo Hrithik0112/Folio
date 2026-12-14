@@ -986,7 +986,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fs::read(vault.path.join(&relative)).unwrap(), original);
-        assert!(vault.path.join(&cover).is_file());
+        assert_eq!(
+            fs::read(vault.path.join(&cover)).unwrap(),
+            include_bytes!("../icons/icon.png")
+        );
         let thumbnail: String = db
             .query_row(
                 "SELECT thumbnail FROM articles WHERE id = ?1",
@@ -1138,6 +1141,32 @@ mod tests {
             .unwrap();
         assert_eq!(title, "Asset paths");
         assert!(vault.path.join(cover_path).ends_with("résumé diagram.png"));
+
+        let (path, cover): (String, String) = db
+            .query_row(
+                "SELECT relative_path, cover_path FROM articles WHERE title = 'Network Notes - #10'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let post = vault.path.join(path);
+        let bundle = post.parent().unwrap();
+        let mut archive =
+            ZipArchive::new(File::open(fixtures.join("image-only-post.zip")).unwrap()).unwrap();
+        for name in [
+            "image-post.md",
+            "images/image-001.png",
+            "images/image-002.png",
+        ] {
+            let mut original = Vec::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_end(&mut original)
+                .unwrap();
+            assert_eq!(fs::read(bundle.join(name)).unwrap(), original, "{name}");
+        }
+        assert_eq!(vault.path.join(cover), bundle.join("images/image-001.png"));
     }
 
     #[test]
